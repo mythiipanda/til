@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useRef, useCallback, type ReactNode } from 'react';
+import { useEffect, useState, useMemo, useRef, useCallback, type ReactNode } from 'react';
 import { useMindMapStore } from '@/lib/store/useMindMapStore';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
 import { AudioTourPlayer } from './AudioTourPlayer';
@@ -10,28 +10,16 @@ import { WebSearch } from '@/components/agent/WebSearch';
 import { TodoList } from '@/components/agent/TodoList';
 import { InlineCitations } from '@/components/agent/InlineCitations';
 import { exportDossierMarkdown, copyTextToClipboard } from '@/lib/utils/export';
-import { 
-  X, 
-  ExternalLink, 
-  Compass, 
-  Layers, 
-  ArrowRight,
-  Minus,
-  Maximize2,
-  Minimize2,
-  Loader2,
-  CheckCircle2,
-  Clock,
-  BookOpen
-} from 'lucide-react';
+import {
+  XIcon, ArrowSquareOutIcon as ExternalLink, CompassIcon as Compass,
+  StackIcon as Layers, ArrowsOutSimpleIcon, ArrowsInSimpleIcon, ClockIcon as Clock,
+  SpinnerGapIcon as Loader2, CopyIcon, CheckIcon, MinusIcon, BookOpenIcon as BookOpen,
+} from '@phosphor-icons/react';
+import { useFocusTrap } from '@/components/ui/useFocusTrap';
 
-/**
- * Repeated editorial section header: mono 10px uppercase label with a black
- * rule underneath, optional icon pinned right.
- */
 function SectionHeader({ title, icon }: { title: string; icon?: ReactNode }) {
   return (
-    <div className="font-mono text-[10px] uppercase tracking-widest font-bold border-b border-black pb-1 flex items-center justify-between">
+    <div className="font-sans text-base font-semibold border-b border-neutral-200 pb-2 flex items-center justify-between">
       <span>{title}</span>
       {icon}
     </div>
@@ -46,6 +34,8 @@ export function DossierDrawer() {
   const startResearch = useMindMapStore(s => s.startResearch);
   const isResearching = useMindMapStore(s => s.isResearching);
   const researchError = useMindMapStore(s => s.researchError);
+  const openDossier = useMindMapStore(s => s.openDossier);
+  const hasFullStory = useMindMapStore(s => !!(s.activeDossier && s.dossiersByNodeId[s.activeDossier.nodeId]));
   const currentTopic = useMindMapStore(s => s.currentTopic);
   const planSteps = useMindMapStore(s => s.planSteps);
   const thoughts = useMindMapStore(s => s.thoughts);
@@ -103,175 +93,77 @@ export function DossierDrawer() {
     setScrollProgress(progress);
   };
 
+  const reader = useFocusTrap<HTMLDivElement>(isMagazineMode && isDossierOpen);
+  useEffect(() => {
+    setScrollProgress(0);
+    setIsMinimized(false);
+    setCopyState('idle');
+    if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+    return () => clearTimeout(copyTimerRef.current);
+  }, [activeDossier?.nodeId, workstationTab]);
+
   if (!isDossierOpen) return null;
 
-  // Minimized dock state in bottom-right corner
   if (isMinimized) {
     return (
-      <div className="fixed right-4 sm:right-6 bottom-16 sm:bottom-6 z-30 bg-black text-white border-2 border-black p-3 font-mono text-xs uppercase font-bold tracking-wider flex items-center gap-3 shadow-none animate-fade">
-        <div className="flex items-center gap-2">
-          {isResearching ? (
-            <Loader2 className="w-4 h-4 animate-spin text-white" />
-          ) : (
-            <span className="w-2 h-2 bg-white" />
-          )}
-          <span className="truncate max-w-[180px] sm:max-w-[220px]">
-            {isResearching 
-              ? `AGENT: ${currentTopic || 'RESEARCHING...'}` 
-              : `STORY: ${activeDossier?.title || currentTopic || 'STORY'}`}
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5 border-l border-neutral-700 pl-2">
-          <button
-            onClick={() => setIsMinimized(false)}
-            className="p-1.5 max-sm:min-h-[44px] max-sm:min-w-[44px] inline-flex items-center justify-center hover:bg-white hover:text-black transition-colors"
-            title="Expand Workstation"
-            aria-label="Expand workstation"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={closeDossier}
-            className="p-1.5 max-sm:min-h-[44px] max-sm:min-w-[44px] inline-flex items-center justify-center hover:bg-white hover:text-black transition-colors"
-            title="Close Workstation"
-            aria-label="Close workstation"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
+      <button className="reader-rail" onClick={() => setIsMinimized(false)} aria-label="Restore reader">
+        <BookOpen size={20} />
+        <span className="truncate">{activeDossier?.title || currentTopic || 'Story'}</span>
+      </button>
     );
   }
 
-  // NOTE: HubBrowser also uses z-overlay (40) on mobile, but the two drawers
-  // never co-open — page.tsx toggles (browse/library/share/shortcuts/overflow)
-  // are mutually exclusive — so no z reshuffle is needed.
-  const containerClasses = isMagazineMode
-    ? 'fixed inset-0 z-50 bg-white flex flex-col shadow-none drawer-enter overflow-hidden'
-    : 'fixed inset-x-0 bottom-0 top-12 md:top-0 md:inset-y-0 md:left-auto md:right-0 w-full md:w-[620px] md:max-w-[96vw] bg-white border-t-4 md:border-t-0 md:border-l-4 border-black z-overlay md:z-30 flex flex-col shadow-none drawer-enter overflow-hidden';
+  const isPreview = !!activeDossier && !hasFullStory && !activeDossier.coreThesis;
+  const storySources = activeDossier?.sources?.length ? activeDossier.sources : sources;
 
   return (
-    <div className={containerClasses} role="dialog" aria-modal="true" aria-label="Story workstation">
-      
-      {/* Top Scroll Progress Bar */}
-      <div 
-        className="h-[3px] bg-black transition-[width] duration-75 shrink-0" 
-        style={{ width: `${scrollProgress}%` }} 
-      />
-
-      {/* Unified Window Titlebar & Tab Bar */}
-      <div className="border-b-2 border-black bg-black text-white shrink-0 select-none">
-        
-        {/* Top Action & Window Controls */}
-        <div className="px-4 py-2.5 flex items-center justify-between border-b border-neutral-800">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-mono text-[10px] text-neutral-300 uppercase tracking-wider font-bold truncate max-w-[260px] sm:max-w-[340px]">
-              {activeDossier?.title || currentTopic || 'Story'}
-            </span>
-            {wordCount > 0 && (
-              <span className="hidden sm:inline-flex font-mono text-[10px] text-neutral-400 bg-neutral-900 border border-neutral-700 px-1.5 py-0.5">
-                {readingTimeMinutes} MIN READ
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5 font-mono text-xs">
-            {activeDossier && (
-              <button
-                onClick={handleCopyStory}
-                className="hidden sm:inline-flex items-center px-2 py-1.5 border border-neutral-700 hover:border-white hover:bg-white hover:text-black transition-colors font-mono text-[10px] uppercase tracking-wider font-bold whitespace-nowrap"
-                title="Copy story as Markdown"
-              >
-                {copyState === 'copied' ? 'Copied' : copyState === 'manual' ? 'Press Ctrl+C to copy' : 'Copy Story'}
-              </button>
-            )}
-            <button
-              onClick={() => setIsMagazineMode(!isMagazineMode)}
-              className="p-1.5 border border-neutral-700 hover:border-white hover:bg-white hover:text-black transition-colors hidden sm:inline-flex items-center justify-center"
-              title={isMagazineMode ? "Side Drawer View" : "Fullscreen Magazine View"}
-              aria-label="Toggle reader mode"
-            >
-              {isMagazineMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              onClick={() => setIsMinimized(true)}
-              className="p-1.5 max-sm:min-h-[44px] max-sm:min-w-[44px] inline-flex items-center justify-center border border-neutral-700 hover:border-white hover:bg-white hover:text-black transition-colors"
-              title="Minimize"
-              aria-label="Minimize dossier window"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={closeDossier}
-              className="p-1.5 max-sm:min-h-[44px] max-sm:min-w-[44px] inline-flex items-center justify-center border border-neutral-700 hover:border-white hover:bg-white hover:text-black transition-colors"
-              title="Close"
-              aria-label="Close dossier window"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Tab Switcher */}
-        <div className="flex items-center px-4 pt-1 bg-black">
-          <button
-            onClick={() => setWorkstationTab('monograph')}
-            className={`px-4 min-h-[44px] font-mono text-[11px] uppercase tracking-wider font-bold transition-colors border-t-2 border-r-2 ${
-              workstationTab === 'monograph'
-                ? 'bg-white text-black border-white'
-                : 'bg-transparent text-neutral-400 border-transparent hover:text-white'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>Story</span>
-              {isDossierLoading && (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              )}
-            </div>
+    <div
+      ref={reader}
+      className={'story-reader' + (isMagazineMode ? ' fullscreen' : '')}
+      role={isMagazineMode ? 'dialog' : 'region'}
+      aria-modal={isMagazineMode || undefined}
+      aria-label="Story reader"
+      onKeyDown={event => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          if (isMagazineMode) setIsMagazineMode(false);
+          else closeDossier();
+        }
+      }}
+    >
+      <div className="relative flex shrink-0 items-center justify-between gap-1 border-b border-neutral-200 px-2 py-1.5">
+        <div className="flex min-w-0 items-center gap-3 pl-2">
+          <button className="text-button" aria-pressed={workstationTab === 'monograph'} onClick={() => setWorkstationTab('monograph')}>
+            Story {isDossierLoading && <Loader2 size={15} className="animate-spin" />}
           </button>
-
-          <button
-            onClick={() => setWorkstationTab('agent')}
-            className={`px-4 min-h-[44px] font-mono text-[11px] uppercase tracking-wider font-bold transition-colors border-t-2 border-r-2 ${
-              workstationTab === 'agent'
-                ? 'bg-white text-black border-white'
-                : 'bg-transparent text-neutral-400 border-transparent hover:text-white'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {isResearching ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <CheckCircle2 className="w-3.5 h-3.5" />
-              )}
-              <span>Sources &amp; Steps</span>
-              {sources.length > 0 && (
-                <span className="font-mono text-[10px] bg-neutral-800 text-neutral-300 px-1.5 py-0.5">
-                  {sources.length}
-                </span>
-              )}
-            </div>
+          <button className="text-button" aria-pressed={workstationTab === 'agent'} onClick={() => setWorkstationTab('agent')}>
+            {isResearching && <Loader2 size={15} className="animate-spin" />}
+            {isResearching || planSteps.length ? 'Sources & steps' : 'Sources'}
           </button>
         </div>
-
+        <div className="flex">
+          {activeDossier && (
+            <button onClick={handleCopyStory} className="icon-button" title="Copy story as Markdown" aria-label={copyState === 'copied' ? 'Copied' : 'Copy story'}>
+              {copyState === 'copied' ? <CheckIcon size={18} /> : <CopyIcon size={18} />}
+            </button>
+          )}
+          <button onClick={() => setIsMagazineMode(!isMagazineMode)} className="icon-button hidden md:inline-flex" title="Toggle reader mode" aria-label="Toggle reader mode">
+            {isMagazineMode ? <ArrowsInSimpleIcon size={18} /> : <ArrowsOutSimpleIcon size={18} />}
+          </button>
+          {!isMagazineMode && (
+            <button className="icon-button hidden md:inline-flex" onClick={() => setIsMinimized(true)} aria-label="Minimize reader" title="Minimize reader"><MinusIcon size={18} /></button>
+          )}
+          <button className="icon-button" onClick={closeDossier} aria-label="Close reader" title="Close reader"><XIcon size={19} /></button>
+        </div>
+        <div className="absolute inset-x-0 bottom-0 h-px origin-left bg-black" style={{ transform: 'scaleX(' + scrollProgress / 100 + ')' }} />
       </div>
-
-      {/* Research Error Strip */}
+      {copyState === 'manual' && <p role="alert" className="px-5 py-2 text-sm">Copy failed. Select the text to copy it manually.</p>}
       {researchError && (
-        <div className="bg-black text-white px-4 py-3 border-t-2 border-black flex items-center justify-between gap-3">
-          <p className="font-mono text-[11px] uppercase tracking-wider leading-snug">
-            {researchError}
-          </p>
-          <button
-            onClick={() => startResearch(currentTopic || '')}
-            className="shrink-0 bg-white text-black border-2 border-white px-3 py-1.5 font-mono text-[10px] uppercase font-bold tracking-wider hover:bg-black hover:text-white transition-colors duration-100 min-h-[44px]"
-          >
-            Retry
-          </button>
+        <div role="alert" className="flex items-center gap-4 bg-neutral-100 px-5 py-3 text-sm">
+          <p>{researchError}</p>
+          <button className="text-button" onClick={() => useMindMapStore.setState({ researchError: null })}>Dismiss</button>
         </div>
       )}
-
       {/* Tab 1: Monograph Document View */}
       {workstationTab === 'monograph' && (
         <div 
@@ -284,15 +176,16 @@ export function DossierDrawer() {
             <>
               {/* Title Block */}
               <div className="space-y-2">
-                <div className="font-mono text-[10px] uppercase tracking-widest text-neutral-600">
+                <div className="flex justify-between gap-3 text-sm text-neutral-600">
                   <span>{activeDossier.category || 'Topic'}</span>
+                  {!isPreview && wordCount > 0 && <span>{readingTimeMinutes} min read</span>}
                 </div>
-                <h2 className="font-serif text-3xl md:text-4xl font-bold tracking-tight text-black leading-tight">
-                  {activeDossier.title}
+                <h2 className="font-serif text-3xl md:text-4xl font-bold tracking-tight text-black leading-tight [overflow-wrap:anywhere]">
+                  {activeDossier.title.replaceAll('*', '')}
                 </h2>
                 {activeDossier.tagline && (
                   <p className="font-serif italic text-base text-neutral-700 pt-0.5">
-                    "{activeDossier.tagline}"
+                    {activeDossier.tagline}
                   </p>
                 )}
               </div>
@@ -308,7 +201,7 @@ export function DossierDrawer() {
               {/* Did You Know Fact */}
               {activeDossier.wowFact && (
                 <div className="p-3.5 border-l-4 border-black bg-neutral-50 space-y-1">
-                  <div className="font-body text-sm md:text-base text-black leading-relaxed italic">
+                  <div className="font-body text-base text-black leading-relaxed italic">
                     <MarkdownContent content={activeDossier.wowFact} sources={activeDossier.sources} />
                   </div>
                 </div>
@@ -318,7 +211,7 @@ export function DossierDrawer() {
               {activeDossier.coreThesis && (
                 <div className="space-y-2">
                   <SectionHeader title="Overview" />
-                  <div className="font-body text-sm md:text-base text-neutral-800 leading-relaxed space-y-2">
+                  <div className="font-body text-base text-neutral-800 leading-relaxed space-y-2">
                     <MarkdownContent content={activeDossier.coreThesis} sources={activeDossier.sources} />
                   </div>
                 </div>
@@ -327,11 +220,18 @@ export function DossierDrawer() {
               {/* Summary & Context */}
               {activeDossier.abstract && (
                 <div className="space-y-2">
-                  <SectionHeader title="Context" />
-                  <div className="font-body text-sm text-neutral-700 leading-relaxed">
+                  {!isPreview && <SectionHeader title="Context" />}
+                  <div className="font-body text-base text-neutral-700 leading-relaxed">
                     <MarkdownContent content={activeDossier.abstract} sources={activeDossier.sources} />
                   </div>
                 </div>
+              )}
+
+              {isPreview && !isDossierLoading && (
+                <p className="text-sm leading-relaxed text-neutral-600" role="status">
+                  Only the map summary is available.{' '}
+                  <button className="underline underline-offset-4" onClick={() => openDossier(activeDossier.nodeId)}>Retry full story</button>
+                </p>
               )}
 
               {/* Key Concepts */}
@@ -344,11 +244,11 @@ export function DossierDrawer() {
                         <h4 className="font-serif text-base font-bold text-black">
                           {mech.title}
                         </h4>
-                        <div className="font-body text-sm text-neutral-700 leading-relaxed">
+                        <div className="font-body text-base text-neutral-700 leading-relaxed">
                           <MarkdownContent content={mech.explanation} sources={activeDossier.sources} />
                         </div>
                         {mech.bulletPoints && mech.bulletPoints.length > 0 && (
-                          <ul className="list-disc list-inside pt-2 space-y-1 font-body text-sm text-neutral-600 border-t border-neutral-200">
+                          <ul className="list-disc list-inside pt-2 space-y-1 font-body text-base text-neutral-600 border-t border-neutral-200">
                             {mech.bulletPoints.map((bp, bIdx) => (
                               <li key={bIdx}>{bp}</li>
                             ))}
@@ -367,10 +267,10 @@ export function DossierDrawer() {
                   <div className="border-l-2 border-black pl-4 ml-1 space-y-3">
                     {activeDossier.timeline.map((evt, idx) => (
                       <div key={idx} className="relative space-y-1">
-                        <div className="font-mono text-[10px] font-bold text-black uppercase">
+                        <div className="font-sans text-sm font-bold text-black uppercase">
                           [{evt.date}] — {evt.headline}
                         </div>
-                        <div className="font-body text-xs text-neutral-700 leading-relaxed">
+                        <div className="font-body text-base text-neutral-700 leading-relaxed">
                           <MarkdownContent content={evt.description} sources={activeDossier.sources} />
                         </div>
                       </div>
@@ -384,35 +284,24 @@ export function DossierDrawer() {
                 <MapViewer geography={activeDossier.geography} />
               )}
 
-              {/* Related Topics */}
-              {activeDossier.rabbitHoles && activeDossier.rabbitHoles.length > 0 && (
-                <div className="space-y-3 pt-1">
-                  <SectionHeader title="Related Topics" icon={<Compass className="w-3.5 h-3.5" />} />
-                  <div className="grid grid-cols-1 gap-2">
+              {!!activeDossier.rabbitHoles?.length && (
+                <div>
+                  <SectionHeader title="Related topics" icon={<Compass size={18} />} />
+                  <div className="divide-y divide-neutral-200">
                     {activeDossier.rabbitHoles.map((rh, idx) => (
                       <button
                         key={idx}
-                        onClick={() => {
-                          startResearch(
-                            rh.title,
-                            rh.affinityCategory || activeDossier.category,
-                            activeDossier.nodeId,
-                            activeDossier.abstract || activeDossier.coreThesis,
-                            rh.teaser || `Related: ${rh.title}`
-                          );
-                        }}
-                        className="p-3 border border-neutral-300 hover:border-black hover:bg-black hover:text-white transition-colors duration-100 text-left group flex flex-col justify-between"
+                        onClick={() => startResearch(
+                          rh.title,
+                          rh.affinityCategory || activeDossier.category,
+                          activeDossier.nodeId,
+                          activeDossier.abstract || activeDossier.coreThesis,
+                          rh.teaser || rh.title
+                        )}
+                        className="group block w-full py-4 text-left"
                       >
-                        <div className="flex items-center justify-between font-mono text-[10px] text-neutral-600 group-hover:text-neutral-300">
-                          <span className="uppercase">{rh.affinityCategory || 'Topic'}</span>
-                          <span>Open →</span>
-                        </div>
-                        <div className="font-serif text-sm font-bold pt-0.5">
-                          {rh.title}
-                        </div>
-                        <p className="font-body text-xs text-neutral-600 group-hover:text-neutral-300 pt-0.5 line-clamp-2">
-                          {rh.teaser}
-                        </p>
+                        <span className="block font-serif text-lg font-semibold leading-snug group-hover:underline">{rh.title}</span>
+                        {rh.teaser && <span className="mt-1 block font-body text-base leading-relaxed text-neutral-600">{rh.teaser}</span>}
                       </button>
                     ))}
                   </div>
@@ -423,7 +312,7 @@ export function DossierDrawer() {
               {activeDossier.sources && activeDossier.sources.length > 0 && (
                 <div className="space-y-2.5 pt-4 border-t-2 border-black">
                   <SectionHeader title={`Sources (${activeDossier.sources.length})`} />
-                  <div className="space-y-1 font-mono text-[10px]">
+                  <div className="space-y-1 font-sans text-sm">
                     {activeDossier.sources.map((src, idx) => (
                       <a
                         key={idx}
@@ -452,7 +341,7 @@ export function DossierDrawer() {
                       activeDossier.tagline || activeDossier.wowFact || `More about ${activeDossier.title}`
                     );
                   }}
-                  className="w-full py-3 bg-black hover:bg-white text-white hover:text-black border-2 border-black font-mono text-xs uppercase tracking-wider font-bold transition-colors duration-100 flex items-center justify-center gap-1.5"
+                  className="w-full py-3 bg-black hover:bg-white text-white hover:text-black border-2 border-black font-sans text-xs font-bold transition-colors duration-100 flex items-center justify-center gap-1.5"
                 >
                   <span>Dig deeper →</span>
                 </button>
@@ -475,14 +364,14 @@ export function DossierDrawer() {
                 <div className="w-2/3 h-2.5 bg-neutral-200 border border-black" />
               </div>
             ) : (
-              <div className="text-center py-20 font-mono text-xs text-neutral-600 space-y-3">
-                <p>[ SELECT A NODE ON THE CANVAS TO READ ITS STORY ]</p>
+              <div className="text-center py-20 font-sans text-xs text-neutral-600 space-y-3">
+                <p>Select a topic on the map to read its story.</p>
                 {isResearching && (
                   <button
                     onClick={() => setWorkstationTab('agent')}
-                    className="px-4 py-2 bg-black text-white font-mono text-xs uppercase font-bold hover:bg-neutral-800"
+                    className="px-4 py-2 bg-black text-white font-sans text-xs font-bold hover:bg-neutral-800"
                   >
-                    View Live Agent Stream →
+                    View research progress →
                   </button>
                 )}
               </div>
@@ -496,39 +385,20 @@ export function DossierDrawer() {
       {workstationTab === 'agent' && (
         <div className="flex-1 overflow-y-auto p-5 md:p-6 space-y-4 custom-scrollbar select-text">
 
-          {/* Active Dispatch Header */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 min-w-0">
-              {isResearching ? (
-                <span className="w-2 h-2 bg-black animate-pulse shrink-0" />
-              ) : (
-                <CheckCircle2 className="w-3.5 h-3.5 text-black shrink-0" />
-              )}
-              <div className="min-w-0">
-                <div className="font-mono text-[10px] uppercase tracking-widest text-neutral-600 font-bold">
-                  {isResearching ? 'Researching' : 'Research complete'}
-                </div>
-                <div className="font-serif text-sm font-bold text-black truncate flex items-center gap-2">
-                  <span>{currentTopic || 'Research Topic'}</span>
-                  {activeModelLabel && (
-                    <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-neutral-600 border border-neutral-300 px-1.5 py-0.5 bg-neutral-100">
-                      {activeModelLabel}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
+          <div className="space-y-2">
+            <h2 className="font-serif text-2xl font-semibold leading-tight [overflow-wrap:anywhere]">
+              {isResearching ? currentTopic : activeDossier?.title || currentTopic}
+            </h2>
+            {isResearching && <p role="status" className="text-sm">Research in progress…</p>}
+            {!isResearching && !storySources.length && (
+              <p className="text-sm text-neutral-600">No sources are attached to this summary.</p>
+            )}
             {!isResearching && activeDossier && (
-              <button
-                onClick={() => setWorkstationTab('monograph')}
-                className="px-3 py-2.5 bg-black hover:bg-white text-white hover:text-black border-2 border-black font-mono text-[10px] uppercase font-bold tracking-wider transition-colors duration-100 flex items-center gap-1.5 shrink-0 min-h-[44px]"
-              >
-                <BookOpen className="w-3 h-3" />
-                <span>Read Story</span>
+              <button className="text-button" onClick={() => setWorkstationTab('monograph')}>
+                <BookOpen size={18} /> {isPreview ? 'Read summary' : 'Read story'}
               </button>
             )}
           </div>
-
           {/* Plan Phases (Cursor-style todo) */}
           {planSteps.length > 0 && <TodoList steps={planSteps} />}
 
@@ -564,16 +434,16 @@ export function DossierDrawer() {
           )}
 
           {/* Discovered Citations */}
-          {sources.length > 0 && !isResearching && (
+          {storySources.length > 0 && !isResearching && (
             <div className="space-y-2 pt-1">
-              <InlineCitations sources={sources} />
+              <InlineCitations sources={storySources} />
             </div>
           )}
 
           {/* Model Attribution Footer */}
-          {activeModelLabel && (
-            <div className="pt-2.5 border-t-2 border-black flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-neutral-600 select-none">
-              <span className="font-bold text-black">RESEARCH AGENT</span>
+          {activeModelLabel && (isResearching || planSteps.length > 0) && (
+            <div className="pt-2.5 border-t border-neutral-200 flex items-center justify-between font-sans text-sm text-neutral-600 select-none">
+              <span className="font-bold text-black">Model</span>
               <span className="font-medium text-neutral-600">{activeModelLabel}</span>
             </div>
           )}

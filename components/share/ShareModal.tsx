@@ -1,253 +1,121 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useMindMapStore } from '@/lib/store/useMindMapStore';
-import { Copy, Check, Share2, FileText, Image as ImageIcon, Loader2 } from 'lucide-react';
-import { toPng } from 'html-to-image';
+import { useState } from 'react';
+import { ArrowUpRightIcon, CopyIcon, FileTextIcon, ImageIcon, ShareFatIcon } from '@phosphor-icons/react';
 import { Modal } from '@/components/ui/Modal';
+import { useMindMapStore } from '@/lib/store/useMindMapStore';
+import { isCloudConfigured } from '@/lib/supabase/client';
+import { copyTextToClipboard, exportDossierMarkdown, mapExportFilename, slugifyTopic } from '@/lib/utils/export';
+import { trackLaunchEvent } from '@/lib/metrics/launch-events';
 
-interface ShareModalProps {
-  isOpen: boolean;
-  onClose: () => void;
+function download(href: string, filename: string) {
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = filename;
+  link.click();
 }
 
-export function ShareModal({ isOpen, onClose }: ShareModalProps) {
-  const { currentTopic, nodes, generateShareLink, activeDossier } = useMindMapStore();
-  const [shareUrl, setShareUrl] = useState<string | null>(null);
-  const [loadingLink, setLoadingLink] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [exportingImg, setExportingImg] = useState(false);
+export function ShareModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  const nodes = useMindMapStore(s => s.nodes);
+  const currentTopic = useMindMapStore(s => s.currentTopic);
+  const activeDossier = useMindMapStore(s => s.activeDossier);
+  const generateShareLink = useMindMapStore(s => s.generateShareLink);
+  const [url, setUrl] = useState('');
+  const [publishing, setPublishing] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [status, setStatus] = useState('');
 
-  if (!isOpen) return null;
+  const title = String(nodes[0]?.data.title || currentTopic || 'Mind map');
 
-  const handleGenerateLink = async () => {
+  async function publish() {
+    if (!isCloudConfigured || publishing) return;
+    setPublishing(true);
+    setStatus('');
     try {
-      setLoadingLink(true);
-      const url = await generateShareLink();
-      setShareUrl(url);
-    } catch (e) {
-      console.error('Failed to generate share link:', e);
+      const link = await generateShareLink();
+      if (!link) throw new Error();
+      setUrl(link);
+    } catch {
+      setStatus('Could not publish this map. Try again or download a copy.');
     } finally {
-      setLoadingLink(false);
+      setPublishing(false);
     }
-  };
+  }
 
-  const handleCopyLink = () => {
-    if (!shareUrl) return;
-    navigator.clipboard.writeText(shareUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleExportMarkdown = () => {
-    if (!currentTopic || nodes.length === 0) return;
-
-    let md = `# TDILEARNED: ${currentTopic}\n\n`;
-    md += `*Exported on ${new Date().toLocaleDateString()} via TDILEARNED*\n\n`;
-    md += `---\n\n`;
-
-    // Overview & Dossier
-    if (activeDossier) {
-      md += `## Overview\n\n`;
-      md += `${activeDossier.abstract || ''}\n\n`;
-
-      if (activeDossier.mechanisms && activeDossier.mechanisms.length > 0) {
-        md += `### Key Concepts\n\n`;
-        activeDossier.mechanisms.forEach((m) => {
-          md += `#### ${m.title}\n`;
-          md += `${m.explanation}\n\n`;
-        });
-      }
-
-      if (activeDossier.timeline && activeDossier.timeline.length > 0) {
-        md += `### Timeline\n\n`;
-        activeDossier.timeline.forEach((t) => {
-          md += `- **${t.date}**: ${t.headline}. *${t.description}*\n`;
-        });
-        md += `\n`;
-      }
-    }
-
-    // Graph Nodes
-    md += `## Mindmap (${nodes.length} nodes)\n\n`;
-    nodes.forEach((node) => {
-      const data = node.data as any;
-      if (node.type === 'note') {
-        md += `### Pinned note: ${data.question}\n\n`;
-        md += `${data.answer}\n\n`;
-        if (data.citations && data.citations.length > 0) {
-          md += `*Sources:*\n`;
-          data.citations.forEach((c: any) => {
-            md += `- [${c.title || c.url}](${c.url})\n`;
-          });
-          md += `\n`;
-        }
-      } else {
-        md += `### ${data.title} (${data.category || 'Concept'})\n\n`;
-        md += `${data.summary}\n\n`;
-        if (data.wow_fact) {
-          md += `> **Key Fact**: ${data.wow_fact}\n\n`;
-        }
-      }
+  function exportMarkdown() {
+    const notes = nodes.map(({ type, data }) => {
+      if (type !== 'note') return ['### ' + data.title, data.summary, data.wow_fact].filter(Boolean).join('\n\n');
+      const citations = data.citations as Array<{ title?: string; url: string }> | undefined;
+      return ['### ' + data.question, data.answer, ...(citations || []).map(c => '- ' + (c.title || c.url) + ' ' + c.url)].join('\n\n');
     });
+    const text = [activeDossier ? exportDossierMarkdown(activeDossier) : '# ' + title, '## Map', ...notes].join('\n\n');
+    const href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
+    download(href, (slugifyTopic(title) || 'mindmap') + '-notes.md');
+    URL.revokeObjectURL(href);
+  }
 
-    const blob = new Blob([md], { type: 'text/markdown' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${currentTopic.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-notes.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleExportPng = async () => {
-    const canvasElement = document.querySelector('.react-flow') as HTMLElement;
-    if (!canvasElement) return;
-
-    try {
-      setExportingImg(true);
-      const dataUrl = await toPng(canvasElement, {
-        backgroundColor: '#FFFFFF',
-        pixelRatio: 2,
-      });
-
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = `${(currentTopic || 'mindmap').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-canvas.png`;
-      a.click();
-    } catch (e) {
-      console.error('Failed to export canvas PNG:', e);
-    } finally {
-      setExportingImg(false);
+  async function exportPng() {
+    const canvas = document.querySelector<HTMLElement>('.react-flow');
+    if (!canvas?.clientWidth) {
+      setStatus('Close the reader to make the canvas visible, then try again.');
+      return;
     }
-  };
+    setExporting(true);
+    setStatus('');
+    try {
+      const { toPng } = await import('html-to-image');
+      const png = await toPng(canvas, {
+        backgroundColor: '#fff',
+        pixelRatio: 2,
+        filter: element => !element.classList?.contains('react-flow__minimap'),
+      });
+      download(png, mapExportFilename(title));
+    } catch {
+      setStatus('Could not render the map. Try again or download the Markdown file.');
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
-    <Modal
-      open={isOpen}
-      onClose={onClose}
-      label="Share and export mindmap"
-      badge="EXPORT"
-      title="Share & Export"
-      subtitle={currentTopic || 'Untitled map'}
-      closeLabel="Close share dialog"
-    >
-      <div className="pt-6 space-y-6">
-        {/* Share Link Generation */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <label className="font-mono text-[11px] uppercase font-bold tracking-wider text-black">
-              1. Public Interactive Link
-            </label>
-            <span className="font-mono text-[10px] text-neutral-600 uppercase">Public URL</span>
-          </div>
-
-          {shareUrl ? (
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  value={shareUrl}
-                  aria-label="Your public mindmap link"
-                  className="w-full px-3 py-2.5 bg-neutral-50 border-2 border-black font-mono text-xs text-black outline-none"
-                />
-                <button
-                  onClick={handleCopyLink}
-                  className="px-4 py-2.5 min-h-[44px] bg-black hover:bg-white text-white hover:text-black border-2 border-black font-mono text-xs uppercase font-bold tracking-wider transition-colors duration-100 flex items-center gap-1.5 shrink-0"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy</span>
-                    </>
-                  )}
-                </button>
-              </div>
-              <p className="font-mono text-[10px] text-neutral-600">
-                Anyone with this link can open this mindmap and its stories.
-              </p>
-            </div>
-          ) : (
-            <button
-              onClick={handleGenerateLink}
-              disabled={loadingLink}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-white hover:bg-black text-black hover:text-white border-2 border-black font-mono text-xs uppercase font-bold tracking-widest transition-colors duration-100 disabled:opacity-40"
-            >
-              {loadingLink ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
+    <Modal open={isOpen} onClose={onClose} label="Share and export mind map" title="Share and export" subtitle={title} closeLabel="Close share dialog">
+      <div className="space-y-5 pt-2">
+        <div className="space-y-3 text-sm">
+          {isCloudConfigured ? (
+            <>
+              <p>Anyone with the public link can view this map and its notes.</p>
+              {url ? (
                 <>
-                  <Share2 className="w-4 h-4" />
-                  <span>Generate Shareable URL</span>
+                  <div className="flex gap-2">
+                    <input type="url" aria-label="Public link" className="min-w-0 flex-1 bg-neutral-100 p-2 text-base" readOnly value={url} onFocus={event => event.target.select()} />
+                    <button className="primary-button" onClick={async () => {
+                      if (await copyTextToClipboard(url)) {
+                        setStatus('Link copied');
+                        trackLaunchEvent('share_copy', { topic: currentTopic });
+                      } else setStatus('Select the link to copy it manually.');
+                    }}><CopyIcon size={17} /> Copy</button>
+                  </div>
+                  <div className="flex flex-wrap gap-x-4">
+                    {typeof navigator.share === 'function' && (
+                      <button className="text-button" onClick={() => navigator.share({ title, url }).catch(() => {})}><ShareFatIcon size={17} /> Share</button>
+                    )}
+                    <a className="text-button" href={'https://twitter.com/intent/tweet?url=' + encodeURIComponent(url)} target="_blank" rel="noopener noreferrer">Post on X <ArrowUpRightIcon /></a>
+                    <a className="text-button" href={'https://www.reddit.com/submit?url=' + encodeURIComponent(url) + '&title=' + encodeURIComponent(title)} target="_blank" rel="noopener noreferrer">Reddit <ArrowUpRightIcon /></a>
+                  </div>
                 </>
+              ) : (
+                <button className="primary-button" disabled={publishing} onClick={publish}>{publishing ? 'Publishing…' : 'Create public link'}</button>
               )}
-            </button>
+            </>
+          ) : (
+            <p className="text-neutral-600">Public links are unavailable on this installation. You can still download your map.</p>
           )}
         </div>
-
-        {/* Thick Horizontal Rule */}
-        <div className="border-t-2 border-black pt-5 space-y-3">
-          <label className="block font-mono text-[11px] uppercase font-bold tracking-wider text-black">
-            2. Offline Document &amp; Image Exports
-          </label>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {/* Markdown Export */}
-            <button
-              onClick={handleExportMarkdown}
-              className="p-4 bg-white hover:bg-black text-black hover:text-white border-2 border-black transition-colors duration-100 text-left space-y-2 group"
-            >
-              <div className="flex items-center justify-between">
-                <FileText className="w-5 h-5" />
-                <span className="font-mono text-[10px] uppercase font-bold border border-current px-1.5 py-0.5">
-                  .MD
-                </span>
-              </div>
-              <div>
-                <h3 className="font-serif text-sm font-bold">Markdown file</h3>
-                <p className="font-body text-xs text-neutral-600 group-hover:text-neutral-300 leading-snug pt-0.5">
-                  Full text, timeline, and pinned notes formatted for Obsidian &amp; Notion.
-                </p>
-              </div>
-            </button>
-
-            {/* PNG Canvas Export */}
-            <button
-              onClick={handleExportPng}
-              disabled={exportingImg}
-              className="p-4 bg-white hover:bg-black text-black hover:text-white border-2 border-black transition-colors duration-100 text-left space-y-2 group disabled:opacity-40"
-            >
-              <div className="flex items-center justify-between">
-                <ImageIcon className="w-5 h-5" />
-                <span className="font-mono text-[10px] uppercase font-bold border border-current px-1.5 py-0.5">
-                  .PNG
-                </span>
-              </div>
-              <div>
-                <h3 className="font-serif text-sm font-bold">Canvas image</h3>
-                <p className="font-body text-xs text-neutral-600 group-hover:text-neutral-300 leading-snug pt-0.5">
-                  Screenshot of the canvas at 2x resolution.
-                </p>
-              </div>
-            </button>
-          </div>
+        <div className="flex flex-col items-start border-t border-neutral-200 pt-3">
+          <button className="text-button" onClick={exportMarkdown}><FileTextIcon size={19} /> Download Markdown</button>
+          <button className="text-button" disabled={exporting} onClick={exportPng}><ImageIcon size={19} /> {exporting ? 'Rendering…' : 'Download canvas as PNG'}</button>
         </div>
-
-        {/* Footer */}
-        <div className="border-t border-neutral-200 pt-3 flex justify-end">
-          <button
-            onClick={onClose}
-            className="px-5 py-2 min-h-[44px] border-2 border-black font-mono text-xs uppercase font-bold tracking-wider hover:bg-black hover:text-white transition-colors duration-100"
-          >
-            Close
-          </button>
-        </div>
+        {status && <p role="status" className="text-sm">{status}</p>}
       </div>
     </Modal>
   );

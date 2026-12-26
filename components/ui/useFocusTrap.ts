@@ -29,8 +29,8 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(active: boo
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return;
-      if (!root.contains(e.target as Node)) return;
+      if (e.key !== 'Tab' || e.defaultPrevented) return;
+      if (!root.contains(e.target as Node) || (e.target as HTMLElement).closest('dialog[open]')?.isSameNode(root) === false) return;
       const focusable = getFocusable(root);
       if (focusable.length === 0) {
         e.preventDefault();
@@ -38,7 +38,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(active: boo
       }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === root)) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {

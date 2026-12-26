@@ -68,7 +68,6 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
       open={isOpen}
       onClose={onClose}
       label="Sign in to TDILEARNED"
-      badge="TDI"
       title={sentMagicLink ? 'Check Your Inbox' : 'Sign in'}
       subtitle={sentMagicLink ? 'Link Sent' : 'No Password Needed'}
       maxWidth="max-w-md"
@@ -77,7 +76,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
       <div className="pt-6 space-y-5">
         {/* Error Notification */}
         {errorMsg && (
-          <div className="p-3 bg-white border-2 border-black flex items-start gap-2.5 font-mono text-xs text-black">
+          <div className="p-3 bg-white border border-neutral-300 flex items-start gap-2.5 font-sans text-xs text-black">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
@@ -86,7 +85,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
         {sentMagicLink ? (
           <div className="py-4 space-y-6 animate-fade">
             <div className="space-y-2">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-neutral-600">
+              <div className="font-sans text-[10px] text-neutral-600">
                 EMAIL SENT
               </div>
               <h3 className="font-serif text-2xl font-bold text-black leading-tight">
@@ -95,13 +94,13 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
               <p className="font-body text-xs text-neutral-700 leading-relaxed">
                 We sent a sign-in link to:
               </p>
-              <div className="p-3 bg-neutral-50 border-2 border-black font-mono text-xs font-bold text-black break-all">
+              <div className="p-3 bg-neutral-50 border border-neutral-300 font-sans text-xs font-bold text-black break-all">
                 {email}
               </div>
             </div>
 
             {/* Instruction Steps */}
-            <div className="border-t border-black pt-4 space-y-2 font-mono text-xs text-neutral-800">
+            <div className="border-t border-black pt-4 space-y-2 font-sans text-xs text-neutral-800">
               <div className="flex items-center gap-3">
                 <span className="w-5 h-5 bg-black text-white flex items-center justify-center font-bold text-[10px]">
                   1
@@ -129,7 +128,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                   href={emailProviderUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-black hover:bg-white text-white hover:text-black border-2 border-black font-mono text-xs uppercase font-bold tracking-widest transition-colors duration-100"
+                  className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-black hover:bg-white text-white hover:text-black border border-neutral-300 font-sans text-xs font-bold transition-colors duration-100"
                 >
                   <span>Open {email.split('@')[1]}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -140,14 +139,14 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 <button
                   type="button"
                   onClick={() => setSentMagicLink(false)}
-                  className="font-mono text-xs text-neutral-600 hover:text-black uppercase tracking-wider underline underline-offset-2"
+                  className="font-sans text-xs text-neutral-600 hover:text-black underline underline-offset-2"
                 >
                   ← Use different email
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 border-2 border-black font-mono text-xs uppercase font-bold tracking-wider hover:bg-black hover:text-white transition-colors duration-100"
+                  className="px-4 py-2 border border-neutral-300 font-sans text-xs font-bold hover:bg-black hover:text-white transition-colors duration-100"
                 >
                   Done
                 </button>
@@ -157,18 +156,20 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
         ) : (
           <form onSubmit={handleMagicLink} className="space-y-5 pt-2">
             <div className="space-y-2">
-              <label className="block font-mono text-[11px] uppercase font-bold tracking-widest text-black">
+              <label htmlFor="sign-in-email" className="block font-sans text-[11px] font-bold text-black">
                 Email Address
               </label>
               <div className="relative">
                 <input
                   type="email"
                   required
-                  autoFocus
+                  id="sign-in-email"
+                  data-initial-focus
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@domain.com"
-                  className="w-full px-4 py-3 bg-white border-2 border-black font-body text-sm text-black placeholder:text-neutral-400 placeholder:italic outline-none focus:bg-neutral-50 transition-shadow"
+                  className="w-full px-4 py-3 bg-white border border-neutral-300 font-sans text-base text-black placeholder:text-neutral-500"
                 />
               </div>
             </div>
@@ -176,7 +177,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
             <button
               type="submit"
               disabled={loading || !email.trim()}
-              className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-black hover:bg-white text-white hover:text-black border-2 border-black font-mono text-xs uppercase font-bold tracking-widest transition-colors duration-100 disabled:opacity-40"
+              className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-black hover:bg-white text-white hover:text-black border border-neutral-300 font-sans text-xs font-bold transition-colors duration-100 disabled:opacity-40"
             >
               {loading ? (
                 <Loader2 className="w-4 h-4 animate-spin text-current" />

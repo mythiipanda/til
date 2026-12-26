@@ -1,178 +1,148 @@
 'use client';
 
-import { useState } from 'react';
+import Image from 'next/image';
+import { ArrowRightIcon, ArrowUpRightIcon, CaretDownIcon, MagnifyingGlassIcon, ShuffleIcon, SpinnerGapIcon } from '@phosphor-icons/react';
 import { useMindMapStore } from '@/lib/store/useMindMapStore';
 import { CATEGORIES } from '@/types';
-import { ArrowRight, Search, ChevronDown, ChevronUp, Shuffle } from 'lucide-react';
+import { ModelSelector } from '@/components/model/ModelSelector';
 
-const FLAGSHIP_CATEGORIES = ['Science', 'History', 'Mathematics', 'Technology', 'Philosophy'] as const;
+const plates = [
+  { topic: 'Fermi paradox', category: 'Science', image: 'telescope.png' },
+  { topic: 'The Great Emu War', category: 'History', image: 'emu.png' },
+  { topic: 'Ship of Theseus', category: 'Philosophy', image: 'trireme.png' },
+  { topic: 'Gutenberg printing press', label: 'Gutenberg’s press', category: 'Technology', image: 'press.jpg' },
+];
 
-export default function LandingState() {
-  const [customTopic, setCustomTopic] = useState('');
-  const [loadingCategory, setLoadingCategory] = useState<string | null>(null);
-  const [isStartingResearch, setIsStartingResearch] = useState(false);
-  const [showAllCategories, setShowAllCategories] = useState(false);
+interface SearchProps {
+  query: string;
+  onChange: (query: string) => void;
+  onOpen: (topic: string, category?: string, id?: string) => void;
+}
 
-  const loadRandomHubByCategory = useMindMapStore(s => s.loadRandomHubByCategory);
-  const startResearch = useMindMapStore(s => s.startResearch);
-  const precomputedHubs = useMindMapStore(s => s.precomputedHubs);
-
-  const handleCategoryClick = async (cat: string) => {
-    setLoadingCategory(cat);
-    try {
-      await loadRandomHubByCategory(cat);
-    } finally {
-      setLoadingCategory(null);
-    }
-  };
-
-  const handleSurpriseMe = async () => {
-    const randomCat = FLAGSHIP_CATEGORIES[Math.floor(Math.random() * FLAGSHIP_CATEGORIES.length)];
-    await handleCategoryClick(randomCat);
-  };
-
-  const handleCustomResearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customTopic.trim()) return;
-    setIsStartingResearch(true);
-    startResearch(customTopic.trim(), 'General');
-  };
-
-  const remainingCategories = CATEGORIES.filter(c => !FLAGSHIP_CATEGORIES.includes(c as any));
+export function ResearchForm({ query, onChange, onOpen }: SearchProps) {
+  const hubs = useMindMapStore(s => s.precomputedHubs);
+  const loading = useMindMapStore(s => s.isLoadingHub);
+  const hasModels = useMindMapStore(s => s.availableModels.some(m => m.is_available));
+  const match = hubs.find(h => h.topic.toLowerCase() === query.trim().toLowerCase());
 
   return (
-    <div className="absolute inset-0 flex flex-col items-center z-10 select-none overflow-y-auto p-4 sm:p-6 md:p-12">
-      <div className="w-full max-w-4xl bg-white border-2 border-black p-6 sm:p-8 md:p-12 space-y-8 sm:space-y-10 shadow-none animate-fade my-auto">
-
-        {/* Masthead Rule & Label */}
-        <div className="flex items-center justify-between border-b-2 border-black pb-3">
-          <div className="flex items-center gap-2 sm:gap-3">
-            <div className="w-2.5 h-2.5 sm:w-3 sm:h-3 bg-black" />
-            <span className="font-mono text-[10px] sm:text-xs uppercase font-bold tracking-widest text-black">
-              TDILEARNED
-            </span>
-          </div>
-          <div className="font-mono text-[10px] sm:text-[11px] uppercase tracking-wider text-neutral-500">
-            {precomputedHubs.length > 0 ? `${precomputedHubs.length} TOPICS READY TO OPEN` : 'TYPE ANY TOPIC TO BEGIN'}
-          </div>
-        </div>
-
-        {/* Oversized Hero Headline */}
-        <div className="space-y-3 sm:space-y-4">
-          <h1 className="font-serif text-4xl sm:text-6xl md:text-7xl lg:text-8xl font-normal tracking-tight text-black leading-[0.98] animate-rise" style={{ animationDelay: '40ms' }}>
-            What did you <br className="hidden sm:inline" />
-            <span className="italic font-normal">learn today?</span>
-          </h1>
-          <p className="font-body text-sm sm:text-base md:text-lg text-neutral-800 max-w-2xl leading-relaxed">
-            Type any topic and it gets researched live, then laid out as a mindmap with sources you can keep expanding. Pick a subject below or search for your own.
-          </p>
-        </div>
-
-        {/* Category Fast Launch Grid */}
-        <div className="space-y-3 sm:space-y-4">
-          <div className="flex items-center justify-between border-b border-neutral-300 pb-2 font-mono text-[10px] sm:text-xs uppercase font-bold tracking-widest text-black">
-            <span>Browse by category</span>
-            <button
-              onClick={handleSurpriseMe}
-              disabled={loadingCategory !== null || isStartingResearch}
-              className="flex items-center gap-1.5 hover:underline underline-offset-4 text-neutral-700 hover:text-black transition-colors"
-            >
-              <Shuffle className="w-3.5 h-3.5" />
-              <span>Surprise Me</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 sm:gap-3">
-            {FLAGSHIP_CATEGORIES.map((cat, idx) => {
-              const isLoading = loadingCategory === cat;
-              return (
-                <button
-                  key={cat}
-                  disabled={isLoading || isStartingResearch}
-                  onClick={() => handleCategoryClick(cat)}
-                  style={{ animationDelay: `${80 + idx * 55}ms` }}
-                  className="group p-3 sm:p-4 border-2 border-black bg-white hover:bg-black hover:text-white transition-colors duration-100 text-left flex flex-col justify-between h-24 sm:h-28 disabled:opacity-40 animate-rise"
-                >
-                  <div className="flex items-center justify-between w-full font-mono text-[10px] text-neutral-500 group-hover:text-neutral-400">
-                    <span>0{idx + 1}</span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-transform" />
-                  </div>
-                  <div>
-                    <span className="font-serif text-base sm:text-lg font-bold tracking-tight block">
-                      {cat}
-                    </span>
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-neutral-500 group-hover:text-neutral-300">
-                      {isLoading ? 'Loading...' : 'Open →'}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Expandable Secondary Categories */}
-          <div>
-            <button
-              onClick={() => setShowAllCategories(!showAllCategories)}
-              className="font-mono text-[10px] sm:text-xs uppercase font-bold tracking-wider text-neutral-600 hover:text-black flex items-center gap-1.5 transition-colors pt-1"
-            >
-              <span>{showAllCategories ? '[-] Less categories' : `[+] ${remainingCategories.length} More categories`}</span>
-              {showAllCategories ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-            </button>
-
-            {showAllCategories && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2.5 animate-fade">
-                {remainingCategories.map((cat) => {
-                  const isLoading = loadingCategory === cat;
-                  return (
-                    <button
-                      key={cat}
-                      disabled={isLoading || isStartingResearch}
-                      onClick={() => handleCategoryClick(cat)}
-                      className="p-2.5 border border-black bg-white hover:bg-black hover:text-white font-mono text-[11px] uppercase font-bold tracking-wider text-left flex items-center justify-between transition-colors duration-100"
-                    >
-                      <span className="truncate">{cat}</span>
-                      <ArrowRight className="w-3 h-3 opacity-60" />
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Live Search Inquiry Form */}
-        <div className="space-y-3 pt-2 border-t-2 border-black">
-          <div className="flex items-center justify-between font-mono text-[10px] sm:text-xs uppercase font-bold tracking-widest text-black">
-            <div className="flex items-center gap-2">
-              <Search className="w-3.5 h-3.5" />
-              <span>Search anything</span>
-            </div>
-            <span className="text-[10px] text-neutral-500 hidden sm:inline">
-              LIVE RESEARCH
-            </span>
-          </div>
-
-          <form onSubmit={handleCustomResearchSubmit} className="flex flex-col sm:flex-row gap-2.5">
-            <input
-              type="text"
-              value={customTopic}
-              onChange={e => setCustomTopic(e.target.value)}
-              placeholder="e.g. Voynich Manuscript, Antikythera Mechanism, Fermi Paradox..."
-              className="flex-1 border-2 border-black p-3.5 font-body text-sm sm:text-base text-black placeholder:text-neutral-600 placeholder:italic outline-none focus:bg-neutral-50"
-            />
-            <button
-              type="submit"
-              disabled={!customTopic.trim() || isStartingResearch}
-              className="px-6 py-3.5 bg-black hover:bg-white text-white hover:text-black border-2 border-black font-mono text-xs uppercase tracking-widest font-bold transition-colors duration-100 disabled:opacity-40 flex items-center justify-center gap-2 shrink-0 min-h-[44px]"
-            >
-              <span>{isStartingResearch ? 'Researching...' : 'Research →'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
-        </div>
-
+    <form
+      role="search"
+      className="research-form"
+      onSubmit={event => {
+        event.preventDefault();
+        if (query.trim() && !loading) onOpen(query.trim(), match?.category, match?.id);
+      }}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <MagnifyingGlassIcon size={22} className="shrink-0 text-neutral-600" />
+        <input
+          id="topic-query"
+          type="search"
+          data-initial-focus
+          aria-label="Research a topic"
+          placeholder="Enter a topic or question"
+          autoComplete="off"
+          maxLength={300}
+          value={query}
+          onChange={event => onChange(event.target.value)}
+          className="w-full min-w-0 bg-transparent py-3 text-base outline-none placeholder:text-neutral-500 sm:text-lg"
+        />
       </div>
-    </div>
+      {hasModels && <div className="hidden max-w-[28%] md:block"><ModelSelector /></div>}
+      <button
+        disabled={!query.trim() || loading}
+        className="primary-button"
+        type="submit"
+        aria-label={match ? 'Open map' : 'Research'}
+      >
+        <span className="hidden sm:inline">{match ? 'Open map' : 'Research'}</span>
+        {loading ? <SpinnerGapIcon size={20} className="animate-spin" /> : <ArrowRightIcon size={20} />}
+      </button>
+    </form>
+  );
+}
+
+interface LandingStateProps extends SearchProps {
+  onBrowse: (category?: string) => void;
+  onSurprise: () => void;
+}
+
+export default function LandingState({ onBrowse, onSurprise, ...search }: LandingStateProps) {
+  const error = useMindMapStore(s => s.researchError);
+  const loading = useMindMapStore(s => s.isLoadingHub);
+  const retryCatalog = useMindMapStore(s => s.fetchPrecomputedHubs);
+  const catalogUnavailable = useMindMapStore(s => s.catalogUnavailable);
+
+  return (
+    <section className="discovery">
+      <div className="inquiry">
+        <h1>What are you <em>curious about?</em></h1>
+        <p className="description">Explore a topic in an interactive mind map with stories and sources.</p>
+        <ResearchForm {...search} />
+        {error && (
+          <div role="alert" className="mt-4 text-sm text-neutral-700">
+            {error}{' '}
+            {catalogUnavailable && <button type="button" className="underline underline-offset-4" onClick={retryCatalog}>Reconnect to topics</button>}
+          </div>
+        )}
+      </div>
+
+      <section aria-label="Explore topics" className="reading-list">
+        <div className="flex items-center justify-between gap-4 border-b border-neutral-300">
+          <div className="flex items-center gap-6">
+            <h2 className="font-serif text-[22px] font-semibold tracking-tight">
+              <span className="hidden lg:inline">Featured topics</span>
+              <button
+                className="flex min-h-11 items-center gap-1.5 lg:hidden"
+                onClick={() => onBrowse()}
+                aria-label="Featured topics, browse all categories"
+              >
+                Featured topics <CaretDownIcon size={17} />
+              </button>
+            </h2>
+            <div className="hidden items-center gap-5 lg:flex">
+              {CATEGORIES.slice(0, 5).map(category => (
+                <button key={category} onClick={() => onBrowse(category)} className="text-button">
+                  {category}
+                </button>
+              ))}
+              <button onClick={() => onBrowse()} className="text-button">All categories <CaretDownIcon size={15} /></button>
+            </div>
+          </div>
+          <button className="text-button" onClick={onSurprise} disabled={loading}>
+            <ShuffleIcon size={18} /> Surprise me
+          </button>
+        </div>
+
+        <div className="plates">
+          {plates.map(plate => (
+            <button
+              key={plate.topic}
+              type="button"
+              className="plate group"
+              onClick={() => search.onOpen(plate.topic, plate.category)}
+              disabled={loading}
+            >
+              <span className="plate-picture">
+                <Image
+                  src={'/plates/' + plate.image}
+                  alt=""
+                  fill
+                  priority
+                  sizes="(max-width: 640px) 140px, 245px"
+                  className="object-contain mix-blend-multiply"
+                />
+              </span>
+              <span className="flex w-full items-start justify-between gap-2">
+                <span className="plate-title">{plate.label || plate.topic}</span>
+                <ArrowUpRightIcon className="mt-1 shrink-0" size={19} />
+              </span>
+              <span className="mt-1.5 text-sm text-neutral-600">{plate.category}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+    </section>
   );
 }

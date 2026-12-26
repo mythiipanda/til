@@ -26,9 +26,9 @@ const config: Config = {
       fontFamily: {
         display: ['var(--font-playfair)', 'Playfair Display', 'Georgia', 'serif'],
         serif: ['var(--font-playfair)', 'Playfair Display', 'Georgia', 'serif'],
-        body: ['var(--font-source-serif)', 'Source Serif 4', 'Georgia', 'serif'],
-        sans: ['var(--font-source-serif)', 'Source Serif 4', 'Georgia', 'serif'],
-        mono: ['var(--font-mono)', 'JetBrains Mono', 'monospace'],
+        body: ['var(--font-source-serif)', 'Georgia', 'serif'],
+        sans: ['var(--font-ui)', 'Arial', 'sans-serif'],
+        mono: ['ui-monospace', 'monospace'],
       },
       borderRadius: {
         none: '0px',

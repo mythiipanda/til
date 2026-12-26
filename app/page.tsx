@@ -1,533 +1,249 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
+import {
+  ArrowRightIcon, BookOpenIcon, BookmarksIcon, DotsThreeIcon, KeyboardIcon,
+  MagnifyingGlassIcon, PlusIcon, ShareFatIcon, ShuffleIcon, XIcon,
+} from '@phosphor-icons/react';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { MyMindMapsDrawer } from '@/components/library/MyMindMapsDrawer';
-import { MobileBottomBar } from '@/components/ui/MobileBottomBar';
 import { ShareModal } from '@/components/share/ShareModal';
 import { ModelSelector } from '@/components/model/ModelSelector';
 import { useMindMapStore } from '@/lib/store/useMindMapStore';
+import { FALLBACK_HUB_TOPICS } from '@/lib/data/fallback-hubs';
 import { CATEGORIES } from '@/types';
-import { Plus, RotateCcw, BookOpen, X, Share2, Bookmark, Keyboard, Command, Search as SearchIcon, MoreVertical } from 'lucide-react';
-import { MobileOverflowMenu } from '@/components/ui/MobileOverflowMenu';
 import { Modal } from '@/components/ui/Modal';
+import LandingState, { ResearchForm } from '@/components/canvas/LandingState';
 
-// Code-split heavy / conditional components out of the first-paint bundle.
 const KnowledgeCanvas = dynamic(
   () => import('@/components/canvas/KnowledgeCanvas').then(m => m.KnowledgeCanvas),
-  { ssr: false }, // React Flow + html-to-image: browser-only
+  { ssr: false },
 );
-const ChatComposer = dynamic(
-  () => import('@/components/activity/ChatComposer').then(m => m.ChatComposer),
-  { loading: () => null }, // SSR-able: no window/localStorage at module init
-);
-const HubBrowser = dynamic(
-  () => import('@/components/browse/HubBrowser').then(m => m.HubBrowser),
-  { ssr: false, loading: () => null },
-);
+const ChatComposer = dynamic(() => import('@/components/activity/ChatComposer').then(m => m.ChatComposer));
+const HubBrowser = dynamic(() => import('@/components/browse/HubBrowser').then(m => m.HubBrowser));
 const DossierDrawer = dynamic(
   () => import('@/components/dossier/DossierDrawer').then(m => m.DossierDrawer),
-  { ssr: false, loading: () => null }, // pulls MapViewer/AudioTourPlayer (browser APIs)
+  { ssr: false },
 );
-const SharePromptModal = dynamic(
-  () => import('@/components/share/SharePromptModal').then(m => m.SharePromptModal),
-  { loading: () => null }, // overlay: renders null until opened
-);
-const FLAGSHIP_CATEGORIES = ['Science', 'History', 'Mathematics', 'Technology', 'Philosophy'] as const;
+
+type Panel = 'browse' | 'library' | 'share' | 'search' | 'keys' | 'menu' | null;
+
+const shortcuts = [
+  ['Search topics', '⌘ K / Ctrl K'],
+  ['Focus search', '/'],
+  ['Surprise me', 'S'],
+  ['Browse topics', 'B'],
+  ['Your library', 'L'],
+  ['Science, history, math, technology, philosophy', '1 – 5'],
+  ['Keyboard shortcuts', '?'],
+  ['Close current view', 'Esc'],
+];
 
 export default function Home() {
-  const fetchPrecomputedHubs = useMindMapStore(s => s.fetchPrecomputedHubs);
-  const loadRandomHubByCategory = useMindMapStore(s => s.loadRandomHubByCategory);
-  const restoreSessionFromLocalStorage = useMindMapStore(s => s.restoreSessionFromLocalStorage);
+  const fetchHubs = useMindMapStore(s => s.fetchPrecomputedHubs);
+  const fetchModels = useMindMapStore(s => s.fetchAvailableModels);
+  const restore = useMindMapStore(s => s.restoreSessionFromLocalStorage);
   const isResearching = useMindMapStore(s => s.isResearching);
+  const isLoadingHub = useMindMapStore(s => s.isLoadingHub);
   const resetCanvas = useMindMapStore(s => s.resetCanvas);
   const nodes = useMindMapStore(s => s.nodes);
-  const currentTopic = useMindMapStore(s => s.currentTopic);
   const hasNewDossier = useMindMapStore(s => s.hasNewDossier);
   const isDossierOpen = useMindMapStore(s => s.isDossierOpen);
   const openDossier = useMindMapStore(s => s.openDossier);
   const closeDossier = useMindMapStore(s => s.closeDossier);
   const dismissNewDossierAlert = useMindMapStore(s => s.dismissNewDossierAlert);
-  const selectNode = useMindMapStore(s => s.selectNode);
-
   const lastResearchedNodeId = useMindMapStore(s => s.lastResearchedNodeId);
   const selectedNodeId = useMindMapStore(s => s.selectedNodeId);
-  const activeDossier = useMindMapStore(s => s.activeDossier);
+  const error = useMindMapStore(s => s.researchError);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [category, setCategory] = useState('');
+  const [query, setQuery] = useState('');
+  const hasMap = nodes.length > 0;
+  const inWorkspace = hasMap || isResearching;
+  const targetId = selectedNodeId || lastResearchedNodeId || nodes[0]?.id;
+  const close = () => setPanel(null);
 
-  const [isBrowseOpen, setIsBrowseOpen] = useState(false);
-  const [isLibraryOpen, setIsLibraryOpen] = useState(false);
-  const [isShareOpen, setIsShareOpen] = useState(false);
-  const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
-  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
-  const [isOverflowOpen, setIsOverflowOpen] = useState(false);
-  const [customInput, setCustomInput] = useState('');
-  const startResearch = useMindMapStore(s => s.startResearch);
-
-  useEffect(() => { 
-    fetchPrecomputedHubs();
-    restoreSessionFromLocalStorage();
-  }, [fetchPrecomputedHubs, restoreSessionFromLocalStorage]);
-
-  // Browser back/forward: restore the hub for whichever topic URL we land on.
   useEffect(() => {
-    const onPopState = () => restoreSessionFromLocalStorage();
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [restoreSessionFromLocalStorage]);
+    void fetchHubs();
+    void fetchModels();
+    const syncLocation = () => {
+      close();
+      const topic = new URLSearchParams(window.location.search).get('topic');
+      setQuery(topic || '');
+      if (topic) restore();
+      else resetCanvas(false);
+    };
+    restore();
+    setQuery(new URLSearchParams(window.location.search).get('topic') || '');
+    window.addEventListener('popstate', syncLocation);
+    return () => window.removeEventListener('popstate', syncLocation);
+  }, [fetchHubs, fetchModels, restore, resetCanvas]);
 
-  // Global Keyboard Shortcuts & LIFO Escape Stack
+  const browse = useCallback((subject = '') => {
+    setCategory(subject);
+    setPanel('browse');
+  }, []);
+
+  const openTopic = useCallback((topic: string, subject?: string, id?: string) => {
+    const state = useMindMapStore.getState();
+    if (!topic.trim() || state.isLoadingHub) return;
+    setQuery(topic);
+    close();
+    const hubId = id || state.precomputedHubs.find(h => h.topic.toLowerCase() === topic.toLowerCase())?.id;
+    if (hubId) void state.loadPrecomputedHub(hubId);
+    else state.startResearch(topic, subject || 'General');
+  }, []);
+
+  const surprise = useCallback(() => {
+    const { precomputedHubs } = useMindMapStore.getState();
+    const topics = precomputedHubs.length ? precomputedHubs : FALLBACK_HUB_TOPICS;
+    const pick = topics[Math.floor(Math.random() * topics.length)];
+    openTopic(pick.topic, pick.category);
+  }, [openTopic]);
+
+  const search = useCallback(() => {
+    if (inWorkspace) {
+      if (!error) setQuery('');
+      setPanel('search');
+    } else {
+      const input = document.getElementById('topic-query') as HTMLInputElement | null;
+      input?.focus();
+      input?.select();
+    }
+  }, [inWorkspace, error]);
+
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
+    function onKey(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || e.repeat || panel || document.querySelector('dialog[open]')) return;
       const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
-        if (e.key === 'Escape') {
-          target.blur();
-        }
+      if (target.matches('input, textarea, select') || target.isContentEditable) {
+        if (e.key === 'Escape' && target.id === 'topic-query') target.blur();
         return;
       }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      const key = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && key === 'k') {
         e.preventDefault();
-        setIsCustomModalOpen(true);
-      } else if (e.key === '/') {
-        e.preventDefault();
-        setIsCustomModalOpen(true);
-      } else if (e.key === '?' || (e.shiftKey && e.key === '/')) {
-        e.preventDefault();
-        setIsShortcutsOpen((prev) => !prev);
-      } else if (e.key === 'Escape') {
-        // Orderly LIFO Stack Dismissal
-        if (isOverflowOpen) {
-          setIsOverflowOpen(false);
-        } else if (isShortcutsOpen) {
-          setIsShortcutsOpen(false);
-        } else if (isCustomModalOpen) {
-          setIsCustomModalOpen(false);
-        } else if (isShareOpen) {
-          setIsShareOpen(false);
-        } else if (isLibraryOpen) {
-          setIsLibraryOpen(false);
-        } else if (isBrowseOpen) {
-          setIsBrowseOpen(false);
-        } else if (isDossierOpen) {
-          closeDossier();
-        } else if (selectedNodeId) {
-          selectNode(null);
-        }
-      } else if (e.key.toLowerCase() === 's' && !e.metaKey && !e.ctrlKey) {
-        handleSurpriseMe();
-      } else if (e.key.toLowerCase() === 'b' && !e.metaKey && !e.ctrlKey) {
-        handleToggleBrowse();
-      } else if (e.key.toLowerCase() === 'l' && !e.metaKey && !e.ctrlKey) {
-        handleToggleLibrary();
-      } else if (['1', '2', '3', '4', '5'].includes(e.key)) {
-        const catIdx = parseInt(e.key, 10) - 1;
-        if (FLAGSHIP_CATEGORIES[catIdx]) {
-          loadRandomHubByCategory(FLAGSHIP_CATEGORIES[catIdx]);
-        }
+        search();
+      } else if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (key === '/') { e.preventDefault(); search(); }
+        else if (key === '?') setPanel('keys');
+        else if (key === 'escape') {
+          if (isDossierOpen) closeDossier();
+          else useMindMapStore.getState().selectNode(null);
+        } else if (key === 's') surprise();
+        else if (key === 'b') browse();
+        else if (key === 'l') setPanel('library');
+        else if (/^[1-5]$/.test(key)) browse(CATEGORIES[Number(key) - 1]);
       }
-    };
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [panel, isDossierOpen, closeDossier, search, surprise, browse]);
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    isShortcutsOpen,
-    isCustomModalOpen,
-    isShareOpen,
-    isLibraryOpen,
-    isBrowseOpen,
-    isDossierOpen,
-    selectedNodeId,
-    isOverflowOpen,
-    loadRandomHubByCategory,
-    closeDossier,
-    selectNode,
-  ]);
+  function goHome() {
+    close();
+    setQuery('');
+    resetCanvas();
+  }
 
-  const handleSurpriseMe = async () => {
-    const randomCategory = CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)];
-    await loadRandomHubByCategory(randomCategory);
-  };
-
-  const handleCustomSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customInput.trim()) return;
-    startResearch(customInput.trim());
-    setCustomInput('');
-    setIsCustomModalOpen(false);
-  };
-
-  const handleToggleBrowse = () => {
-    setIsBrowseOpen(prev => !prev);
-    setIsLibraryOpen(false);
-    setIsShareOpen(false);
-    setIsShortcutsOpen(false);
-    setIsOverflowOpen(false);
-  };
-
-  const handleToggleLibrary = () => {
-    setIsLibraryOpen(prev => !prev);
-    setIsBrowseOpen(false);
-    setIsShareOpen(false);
-    setIsShortcutsOpen(false);
-    setIsOverflowOpen(false);
-  };
-
-  const handleToggleShare = () => {
-    setIsShareOpen(prev => !prev);
-    setIsBrowseOpen(false);
-    setIsLibraryOpen(false);
-    setIsShortcutsOpen(false);
-    setIsOverflowOpen(false);
-  };
-
-  const targetNodeId = lastResearchedNodeId || activeDossier?.nodeId || selectedNodeId || nodes[0]?.id;
+  function changeQuery(value: string) {
+    setQuery(value);
+    if (error) useMindMapStore.setState({ researchError: null });
+  }
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-white text-black font-body select-none">
-      {/* Full-bleed spatial canvas */}
-      <KnowledgeCanvas />
-      
-      {/* Top Masthead Bar */}
-      <header className="fixed top-2 left-2 right-2 sm:top-4 sm:left-4 sm:right-4 z-20 flex items-center justify-between bg-white border-2 border-black p-1.5 sm:p-2 md:px-4 shadow-none gap-1 sm:gap-2">
-        
-        {/* Left: Brand & Home Reset */}
-        <div className="flex items-center gap-3">
-          <button
-            onClick={resetCanvas}
-            className="flex items-center gap-1.5 font-serif text-lg font-extrabold tracking-tight hover:opacity-75 transition-opacity"
-            title="Go to Home Cover"
-          >
-            <span className="bg-black text-white px-2 py-0.5 font-mono text-xs font-bold">TDI</span>
-            <span className="underline decoration-2 underline-offset-2">LEARNED</span>
-          </button>
+    <main className={'app-shell font-sans ' + (inWorkspace ? 'workspace' : '')}>
+      <header className="masthead">
+        <button className="wordmark" onClick={goHome} aria-label="TDILEARNED home">
+          <span>TDI</span>Learned
+        </button>
 
-          <div className="hidden lg:block h-4 w-px bg-black" />
-
-          <span className="hidden lg:block font-serif italic text-xs text-neutral-600">
-            Today I Learned
-          </span>
-        </div>
-
-        {/* Mobile-only actions: search + overflow */}
-        <div className="md:hidden flex items-center gap-2">
-          <button
-            onClick={() => setIsCustomModalOpen(true)}
-            className="w-11 h-11 flex items-center justify-center border border-black hover:bg-black hover:text-white transition-colors"
-            title="Search Topic"
-            aria-label="Search topic"
-          >
-            <SearchIcon className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => setIsOverflowOpen(true)}
-            className={`w-11 h-11 flex items-center justify-center border border-black transition-colors ${
-              isOverflowOpen ? 'bg-black text-white' : 'hover:bg-black hover:text-white'
-            }`}
-            title="Menu"
-            aria-label="Open menu"
-          >
-            <MoreVertical className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Center: 5 Flagship Pillars + Surprise Me */}
-        <div className="hidden md:flex items-center gap-1.5">
-          {FLAGSHIP_CATEGORIES.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => loadRandomHubByCategory(cat)}
-              className="px-2.5 py-1 font-mono text-[10px] uppercase font-bold tracking-wider border border-neutral-300 hover:border-black hover:bg-black hover:text-white transition-colors duration-100"
-            >
-              {cat}
-            </button>
-          ))}
-          <button
-            onClick={handleSurpriseMe}
-            className="px-2.5 py-1 font-mono text-[10px] uppercase font-bold tracking-wider bg-neutral-100 border border-neutral-400 hover:bg-black hover:text-white hover:border-black transition-colors flex items-center gap-1"
-            title="Discover a random topic"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Random</span>
-          </button>
-        </div>
-
-        {/* Right: Actions & Model Selector (desktop only — mobile uses overflow menu) */}
-        <div className="hidden md:flex items-center gap-2">
-          {/* Model Selector Dropdown */}
-          <ModelSelector className="hidden sm:inline-block" />
-
-          {/* Researching Live Indicator */}
-          {isResearching && (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-black text-white font-mono text-[10px] uppercase tracking-wider font-bold">
-              <span className="w-1.5 h-1.5 bg-white animate-pulse" />
-              <span>Searching...</span>
-            </div>
+        <nav className="flex min-w-0 items-center gap-1 sm:gap-4" aria-label="Main">
+          {inWorkspace && (
+            <>
+              <button onClick={search} className="nav-button" aria-label="Search topics">
+                <MagnifyingGlassIcon size={20} /><span className="hidden lg:inline">Search</span>
+              </button>
+              <button onClick={() => browse()} className="text-button hidden md:inline-flex">Topics</button>
+            </>
           )}
-
-          {/* New Topic Search */}
-          <button
-            onClick={() => setIsCustomModalOpen(true)}
-            className="px-3 py-1 bg-white border border-black font-mono text-[10px] uppercase tracking-wider font-bold hover:bg-black hover:text-white transition-colors duration-100 flex items-center gap-1"
-          >
-            <Plus className="w-3 h-3" />
-            <span className="hidden sm:inline">Search</span>
+          <button onClick={() => setPanel('library')} className="nav-button" aria-label="Library">
+            <BookmarksIcon size={19} /><span className={inWorkspace ? 'hidden lg:inline' : ''}>Library</span>
           </button>
-
-          {/* Browse Catalog Button */}
-          <button
-            onClick={handleToggleBrowse}
-            className={`px-3 py-1 font-mono text-[10px] uppercase tracking-wider font-bold transition-colors duration-100 border border-black ${
-              isBrowseOpen
-                ? 'bg-black text-white'
-                : 'bg-white text-black hover:bg-black hover:text-white'
-            }`}
-          >
-            {isBrowseOpen ? 'Close' : 'Topics'}
-          </button>
-
-          {/* My Library & History Drawer */}
-          <button
-            onClick={handleToggleLibrary}
-            className={`p-1.5 border border-black transition-colors ${
-              isLibraryOpen ? 'bg-black text-white' : 'hover:bg-black hover:text-white'
-            }`}
-            title="Saved Mindmaps"
-            aria-label="Saved mindmaps"
-          >
-            <Bookmark className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Share & Export Modal */}
-          {nodes.length > 0 && currentTopic && (
-            <button
-              onClick={handleToggleShare}
-              className={`p-1.5 border border-black transition-colors ${
-                isShareOpen ? 'bg-black text-white' : 'hover:bg-black hover:text-white'
-              }`}
-              title="Share Mindmap"
-              aria-label="Share mindmap"
-            >
-              <Share2 className="w-3.5 h-3.5" />
+          {hasMap && (
+            <button onClick={() => setPanel('share')} className="nav-button" aria-label="Share and export">
+              <ShareFatIcon size={20} /><span className="hidden lg:inline">Share</span>
             </button>
           )}
-
-          {/* Keyboard Shortcuts */}
-          <button
-            onClick={() => setIsShortcutsOpen(prev => !prev)}
-            className={`p-1.5 border border-black transition-colors ${
-              isShortcutsOpen ? 'bg-black text-white' : 'hover:bg-black hover:text-white'
-            }`}
-            title="Shortcuts (?)"
-            aria-label="Keyboard shortcuts"
-          >
-            <Keyboard className="w-3.5 h-3.5" />
+          <button className="icon-button hidden md:inline-flex" onClick={() => setPanel('keys')} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
+            <KeyboardIcon size={20} />
           </button>
-
-          {/* Canvas Clear */}
-          {nodes.length > 0 && (
-            <button
-              onClick={resetCanvas}
-              className="p-1.5 border border-black hover:bg-black hover:text-white transition-colors"
-              title="Clear Canvas"
-              aria-label="Clear canvas"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          {/* Supabase User Profile / Sign in Menu */}
-          <UserMenu onOpenLibrary={handleToggleLibrary} />
-        </div>
+          <button className="icon-button md:hidden" onClick={() => setPanel('menu')} aria-label="Open menu">
+            <DotsThreeIcon size={25} weight="bold" />
+          </button>
+          <div className="hidden md:block"><UserMenu onOpenLibrary={() => setPanel('library')} /></div>
+        </nav>
       </header>
 
-      {/* Monograph Ready Notification Toast */}
-      {hasNewDossier && !isDossierOpen && targetNodeId && (
-        <div className="fixed top-20 right-6 z-toast bg-black text-white border-2 border-black p-3.5 shadow-none flex items-center gap-3 toast-enter">
-          <BookOpen className="w-4 h-4 shrink-0 text-white" />
-          <div>
-            <div className="font-mono text-[10px] uppercase tracking-widest text-neutral-400">
-              Story Ready
-            </div>
-            <div className="font-serif text-sm font-bold truncate max-w-xs">
-              {currentTopic}
-            </div>
-          </div>
-          <button
-            onClick={() => {
-              openDossier(targetNodeId);
-              dismissNewDossierAlert();
-            }}
-            className="px-3 py-1.5 bg-white text-black font-mono text-xs uppercase font-bold hover:bg-neutral-200 transition-colors flex items-center gap-1 shrink-0"
-          >
-            <BookOpen className="w-3 h-3" />
-            <span>Read</span>
-          </button>
-          <button
-            onClick={dismissNewDossierAlert}
-            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-neutral-400 hover:text-white"
-            title="Dismiss"
-            aria-label="Dismiss new story alert"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+      {!inWorkspace ? (
+        <LandingState query={query} onChange={changeQuery} onOpen={openTopic} onBrowse={browse} onSurprise={surprise} />
+      ) : (
+        <div className="map-layout">
+          <section className="map-column" aria-label="Mind map">
+            <h1 className="sr-only">{String(nodes[0]?.data.title || query || 'Research map')}</h1>
+            <KnowledgeCanvas />
+            {hasMap && <ChatComposer />}
+            {isLoadingHub && <div role="status" className="map-notice">Opening map…</div>}
+            {error && !isDossierOpen && (
+              <div role="alert" className="map-notice">
+                {error}
+                <button aria-label="Dismiss error" className="icon-button" onClick={() => useMindMapStore.setState({ researchError: null })}><XIcon size={18} /></button>
+              </div>
+            )}
+            {hasNewDossier && !isDossierOpen && lastResearchedNodeId && (
+              <div role="status" className="map-notice">
+                <button className="text-button" onClick={() => openDossier(lastResearchedNodeId)}>Read new story <ArrowRightIcon size={16} /></button>
+                <button aria-label="Dismiss new story" className="icon-button" onClick={dismissNewDossierAlert}><XIcon size={18} /></button>
+              </div>
+            )}
+          </section>
+          {isDossierOpen && <DossierDrawer />}
         </div>
       )}
-      
-      {/* Custom Topic Search Modal */}
-      <Modal
-        open={isCustomModalOpen}
-        onClose={() => setIsCustomModalOpen(false)}
-        label="Search any topic"
-        badge="SEARCH"
-        title="Search any topic"
-        maxWidth="max-w-lg"
-        closeLabel="Close search"
-      >
-        <div className="pt-4 space-y-4">
-          <p className="font-body text-xs text-neutral-600 leading-relaxed">
-            Type any topic. You get a researched mindmap with sources and threads to follow.
-          </p>
 
-          <form onSubmit={handleCustomSubmit} className="space-y-4 pt-1">
-            <input
-              type="text"
-              autoFocus
-              value={customInput}
-              onChange={e => setCustomInput(e.target.value)}
-              placeholder="e.g. Voynich Manuscript, Fermi Paradox, Bronze Age Collapse..."
-              aria-label="Search topic"
-              className="w-full border-2 border-black p-3.5 font-body text-sm text-black placeholder:text-neutral-400 placeholder:italic outline-none focus:bg-neutral-50"
-            />
+      {hasMap && (
+        <nav aria-label="Map navigation" className="map-navigation md:hidden">
+          <button className="text-button" onClick={() => browse()}><BookOpenIcon size={18} /> Topics</button>
+          <button className="text-button" onClick={surprise}><ShuffleIcon size={18} /> Surprise me</button>
+          <button className="text-button" onClick={() => openDossier(targetId)}>Read story <ArrowRightIcon size={17} /></button>
+        </nav>
+      )}
 
-            <div className="flex items-center justify-between pt-2">
-              <button
-                type="button"
-                onClick={() => setIsCustomModalOpen(false)}
-                className="font-mono text-xs uppercase font-bold text-neutral-600 hover:text-black tracking-wider"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={!customInput.trim()}
-                className="px-6 py-3 bg-black hover:bg-white text-white hover:text-black border-2 border-black font-mono text-xs uppercase tracking-widest font-bold transition-colors duration-100 disabled:opacity-40"
-              >
-                Research →
-              </button>
+      <Modal open={panel === 'search'} onClose={close} label="Search any topic" closeLabel="Close search" maxWidth="max-w-2xl">
+        <ResearchForm query={query} onChange={changeQuery} onOpen={openTopic} />
+      </Modal>
+      <Modal open={panel === 'keys'} onClose={close} label="Keyboard shortcuts" closeLabel="Close shortcuts" maxWidth="max-w-md">
+        <dl className="divide-y divide-neutral-200">
+          {shortcuts.map(([description, key]) => (
+            <div key={key} className="flex min-h-11 items-center justify-between gap-5 py-2 text-sm">
+              <dt>{description}</dt>
+              <dd><kbd className="whitespace-nowrap bg-neutral-100 px-2 py-1 font-sans font-medium">{key}</kbd></dd>
             </div>
-          </form>
+          ))}
+        </dl>
+      </Modal>
+      <Modal open={panel === 'menu'} onClose={close} label="Menu" maxWidth="max-w-sm">
+        <div className="flex flex-col items-start gap-1">
+          {inWorkspace && <button className="text-button" onClick={goHome}><PlusIcon size={18} /> New map</button>}
+          <button className="text-button" onClick={() => setPanel('keys')}><KeyboardIcon size={18} /> Keyboard shortcuts</button>
+          <ModelSelector />
+          <UserMenu onOpenLibrary={() => setPanel('library')} />
         </div>
       </Modal>
-
-      {/* Keyboard Shortcuts Cheat Sheet Modal */}
-      <Modal
-        open={isShortcutsOpen}
-        onClose={() => setIsShortcutsOpen(false)}
-        label="Keyboard shortcuts"
-        badge="KEYS"
-        title="Keyboard Shortcuts"
-        maxWidth="max-w-md"
-        closeLabel="Close shortcuts"
-      >
-        <div className="pt-4 space-y-4 select-none">
-          <div className="space-y-2.5 font-mono text-xs text-neutral-800">
-            <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
-              <span className="font-serif text-neutral-700">Search Any Topic</span>
-              <span className="bg-neutral-100 border border-neutral-400 px-1.5 py-0.5 font-bold">⌘ / Ctrl + K</span>
-            </div>
-            <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
-              <span className="font-serif text-neutral-700">Quick Search</span>
-              <span className="bg-neutral-100 border border-neutral-400 px-1.5 py-0.5 font-bold">/</span>
-            </div>
-            <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
-              <span className="font-serif text-neutral-700">Random Topic</span>
-              <span className="bg-neutral-100 border border-neutral-400 px-1.5 py-0.5 font-bold">S</span>
-            </div>
-            <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
-              <span className="font-serif text-neutral-700">Browse 2000+ Topics</span>
-              <span className="bg-neutral-100 border border-neutral-400 px-1.5 py-0.5 font-bold">B</span>
-            </div>
-            <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
-              <span className="font-serif text-neutral-700">My Saved Mindmaps</span>
-              <span className="bg-neutral-100 border border-neutral-400 px-1.5 py-0.5 font-bold">L</span>
-            </div>
-            <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
-              <span className="font-serif text-neutral-700">Category Shortcuts</span>
-              <span className="bg-neutral-100 border border-neutral-400 px-1.5 py-0.5 font-bold">1 - 5</span>
-            </div>
-            <div className="flex items-center justify-between pt-1">
-              <span className="font-serif text-neutral-700">Close Active View / Modal</span>
-              <span className="bg-neutral-100 border border-neutral-400 px-1.5 py-0.5 font-bold">ESC</span>
-            </div>
-          </div>
-
-          <div className="pt-2 text-center border-t border-neutral-200">
-            <button
-              onClick={() => setIsShortcutsOpen(false)}
-              className="w-full py-2 bg-black text-white hover:bg-neutral-800 font-mono text-xs uppercase font-bold tracking-wider transition-colors min-h-[44px]"
-            >
-              Got It
-            </button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Floating Panels & Overlays */}
-      {isBrowseOpen && <HubBrowser onClose={() => setIsBrowseOpen(false)} />}
-      <ChatComposer />
-      <DossierDrawer />
-      <MobileOverflowMenu
-        isOpen={isOverflowOpen}
-        onClose={() => setIsOverflowOpen(false)}
-        onSearch={() => {
-          setIsOverflowOpen(false);
-          setIsCustomModalOpen(true);
-        }}
-        canShare={nodes.length > 0 && !!currentTopic}
-        onShare={() => {
-          setIsOverflowOpen(false);
-          handleToggleShare();
-        }}
-        canClear={nodes.length > 0}
-        onClear={() => {
-          setIsOverflowOpen(false);
-          resetCanvas();
-        }}
-        onShortcuts={() => {
-          setIsOverflowOpen(false);
-          setIsShortcutsOpen(true);
-        }}
-        onOpenLibrary={handleToggleLibrary}
-      />
-      <MyMindMapsDrawer
-        isOpen={isLibraryOpen}
-        onClose={() => setIsLibraryOpen(false)}
-        onOpenShareModal={() => setIsShareOpen(true)}
-        onBrowseTopics={() => {
-          setIsLibraryOpen(false);
-          handleToggleBrowse();
-        }}
-      />
-      <ShareModal
-        isOpen={isShareOpen}
-        onClose={() => setIsShareOpen(false)}
-      />
-      <SharePromptModal />
-
-      {/* Mobile Bottom Navigation Bar (< md) */}
-      <MobileBottomBar
-        onToggleBrowse={handleToggleBrowse}
-        isBrowseOpen={isBrowseOpen}
-        onToggleLibrary={handleToggleLibrary}
-        isLibraryOpen={isLibraryOpen}
-        onCenterCanvas={() => {
-          setIsBrowseOpen(false);
-          setIsLibraryOpen(false);
-          closeDossier();
-        }}
-      />
+      {panel === 'browse' && <HubBrowser initialCategory={category} onClose={close} onOpen={openTopic} />}
+      {panel === 'library' && <MyMindMapsDrawer isOpen onClose={close} onBrowseTopics={() => browse()} />}
+      {panel === 'share' && <ShareModal isOpen onClose={close} />}
     </main>
   );
 }

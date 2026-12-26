@@ -158,3 +158,7 @@ uv run mypy app
 ## License
 
 MIT License. Designed with an editorial broadsheet aesthetic.
+
+## Illustration credits
+
+The discovery page uses public-domain line drawings from Wikimedia Commons. Pearson Scott Foresman supplied the [radio telescope](https://commons.wikimedia.org/wiki/File:Radio_Telescope_(PSF).png), [emu](https://commons.wikimedia.org/wiki/File:Emu_(PSF).png) and [trireme](https://commons.wikimedia.org/wiki/File:Trireme_Ship_(PSF).png). The [printing press](https://commons.wikimedia.org/wiki/File:NIE_1905_Printing_-_old_common_press.jpg) comes from the 1905 *New International Encyclopædia*.

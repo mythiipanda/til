@@ -11,6 +11,7 @@ import {
 } from '@xyflow/react';
 import { api, ChatHistoryMessage } from '@/lib/api';
 import { supabase } from '@/lib/supabase/client';
+import { branchPosition } from '@/lib/utils/map-layout';
 import { rankTopicMatches } from '@/lib/utils/hub-match';
 import { FALLBACK_HUB_TOPICS } from '@/lib/data/fallback-hubs';
 import { trackLaunchEvent } from '@/lib/metrics/launch-events';
@@ -69,10 +70,8 @@ interface MindMapState {
 
   // Sidebar / browse
   precomputedHubs: PrecomputedHubSummary[];
-
-  // Post-generation share prompt (shown at most once per tab session)
-  sharePromptOpen: boolean;
-  setSharePromptOpen: (open: boolean) => void;
+  isLoadingHub: boolean;
+  catalogUnavailable: boolean;
 
   /** True when this map's root topic has never been mapped here before. */
   isFreshMap: boolean;
@@ -128,12 +127,13 @@ interface MindMapState {
   generateShareLink: () => Promise<string | null>;
   restoreSessionFromLocalStorage: () => boolean;
   restoreSessionFromURL: () => boolean;
-  resetCanvas: () => void;
+  resetCanvas: (navigateHome?: boolean) => void;
   flushCanvasAutosave: () => void;
 }
 
 let researchAbort: AbortController | null = null;
 let chatES: EventSource | null = null;
+let pendingHub: symbol | null = null;
 
 // Watchdog: if a stream goes silent for this long, the connection is stale —
 // close it so an orphaned EventSource can't pin the tab or leak connections.
@@ -266,13 +266,15 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
           const saved = typeof window !== 'undefined' ? localStorage.getItem('tdilearned_model') : null;
           if (saved && data.models.some((m: ModelOption) => m.id === saved && m.is_available)) {
             set({ selectedModelId: saved });
-          } else if (data.default_model) {
-            set({ selectedModelId: data.default_model });
+          } else {
+            const ready = data.models.filter((m: ModelOption) => m.is_available);
+            const model = ready.find((m: ModelOption) => m.id === data.default_model) || ready[0];
+            if (model) set({ selectedModelId: model.id });
           }
         }
       }
-    } catch (e) {
-      console.warn('Failed to load models catalog:', e);
+    } catch {
+      set({ availableModels: [] });
     }
   },
 
@@ -297,9 +299,8 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
   chatNodeTitle: null,
   
   precomputedHubs: [],
-
-  sharePromptOpen: false,
-  setSharePromptOpen: (open: boolean) => set({ sharePromptOpen: open }),
+  isLoadingHub: false,
+  catalogUnavailable: false,
 
   isFreshMap: false,
 
@@ -311,12 +312,14 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
   fetchPrecomputedHubs: async () => {
     try {
       const res = await api.precomputedList();
+      if (!res.ok) throw new Error('Catalog unavailable');
       const data = (await res.json()) as PrecomputedHubSummary[];
-      set({ precomputedHubs: data });
+      if (!Array.isArray(data)) throw new Error('Invalid catalog');
+      set({ precomputedHubs: data, catalogUnavailable: false });
       return data;
-    } catch (e) {
-      console.error('Failed to fetch precomputed hubs:', e);
-      return [];
+    } catch {
+      set({ catalogUnavailable: true });
+      return get().precomputedHubs;
     }
   },
 
@@ -347,6 +350,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
     parentSummary?: string,
     teaserContext?: string
   ) => {
+    pendingHub = null;
     if (researchAbort) {
       researchAbort.abort();
       researchAbort = null;
@@ -370,6 +374,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
     // Set research in progress and switch workstation to live agent tab
     set({
       isResearching: true,
+      isLoadingHub: false,
       isDossierOpen: true,
       workstationTab: 'agent',
       currentTopic: topic,
@@ -423,7 +428,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
         const wasCurrent = isCurrent();
         if (wasCurrent) researchAbort = null;
         controller.abort();
-        void get().handleResearchFailure(topic, !!parentId, false, true);
+        if (wasCurrent) void get().handleResearchFailure(topic, !!parentId, false, true);
       }, SSE_IDLE_TIMEOUT_MS);
     };
 
@@ -568,18 +573,6 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
             planSteps: state.planSteps.map((s) => ({ ...s, status: 'done' as const })),
           }));
           persistActiveSession(get());
-          // Share moment: root maps only, at most once per tab session.
-          if (!parentId && typeof window !== 'undefined') {
-            try {
-              const key = 'tdilearned-share-prompt-shown';
-              if (!window.sessionStorage.getItem(key)) {
-                window.sessionStorage.setItem(key, '1');
-                set({ sharePromptOpen: true });
-              }
-            } catch {
-              set({ sharePromptOpen: true });
-            }
-          }
         } else if (event === 'error') {
           settleDone();
           void get().handleResearchFailure(topic, !!parentId, false, false);
@@ -596,6 +589,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
         // Stream-start failure: gateway and FastAPI 429s arrive as JSON or
         // HTML bodies, never as an event stream. Content-type decides —
         // error bodies are never parsed.
+        if (!isCurrent()) return;
         const contentType = res.headers.get('content-type') || '';
         if (!res.ok || !contentType.includes('text/event-stream')) {
           void get().handleResearchFailure(topic, !!parentId, res.status === 429, false);
@@ -637,9 +631,9 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
           }
         }
 
-        // Server closed the stream without a done/error event.
+        if (!isCurrent()) return;
         settleDone();
-        set((state) => (state.isResearching ? { isResearching: false } : {}));
+        void get().handleResearchFailure(topic, !!parentId, false, true);
       } catch (err) {
         if (controller.signal.aborted && !isCurrent()) {
           // Superseded by a newer research run — nothing to clean up here.
@@ -662,8 +656,8 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
     });
 
     const honestCopy = saturated
-      ? 'Too many people digging right now. Try again in a minute.'
-      : 'The research run failed. Please try again.';
+      ? 'Live research is busy. Try again in a minute.'
+      : 'Live research is unavailable. Check your connection and try again.';
 
     if (!canAutoOpen) {
       set({ isResearching: false, researchError: honestCopy });
@@ -675,11 +669,13 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
       hubs = await get().fetchPrecomputedHubs();
     }
 
+    if (!get().isResearching || get().currentTopic !== topic) return;
     if (hubs && hubs.length > 0) {
       const matches = rankTopicMatches(topic, hubs, 3);
       if (matches.length > 0) {
         const chosen = matches[Math.floor(Math.random() * matches.length)];
         await get().loadPrecomputedHub(chosen.id);
+        if (!get().nodes.length) return;
         set({
           isResearching: false,
           researchError: saturated
@@ -693,6 +689,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
       const seedMatch = rankTopicMatches(topic, FALLBACK_HUB_TOPICS, 1)[0];
       if (seedMatch) {
         await get().loadRandomHubByCategory(seedMatch.category);
+        if (!get().nodes.length) return;
         set({
           isResearching: false,
           researchError: saturated
@@ -703,27 +700,25 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
       }
     }
 
-    set({ isResearching: false, researchError: honestCopy });
+    set({ isResearching: false, isDossierOpen: false, researchError: honestCopy });
   },
   
   loadPrecomputedHub: async (hubId: string) => {
+    if (get().isLoadingHub) return;
+    const request = Symbol(hubId);
+    pendingHub = request;
+    set({ isLoadingHub: true, researchError: null });
     try {
-      get().resetCanvas();
       const res = await api.precomputedHub(hubId);
-      if (!res.ok) {
-        console.error(`Failed to fetch hub ${hubId}: HTTP ${res.status}`);
-        return;
-      }
-      const data = (await res.json()) as (PrecomputedHub & { dossier?: any });
-      if (!data || !data.root) {
-        console.error('Invalid hub data returned from backend:', data);
-        return;
-      }
-      
+      if (!res.ok) throw new Error('Map unavailable');
+      const data = (await res.json()) as PrecomputedHub & { dossier?: ResearchDossier };
+      if (!data?.root?.title || !Array.isArray(data.children)) throw new Error('Invalid map');
+      if (pendingHub !== request) return;
       const rootNodeSchema = data.root;
       const childrenSchema = data.children || [];
       const rootId = String(rootNodeSchema.id || `hub-root-${data.id}`);
       
+      const stacked = window.matchMedia('(max-width: 767px)').matches;
       const rootNode: Node = {
         id: rootId,
         type: 'research',
@@ -733,6 +728,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
           id: rootId,
           nodeId: rootId,
           isRoot: true,
+          stacked,
         }
       };
       
@@ -741,14 +737,10 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
       
       childrenSchema.forEach((child, index) => {
         const childId = String(child.id || `hub-child-${data.id}-${index}`);
-        const angle = index * ((Math.PI * 2) / Math.max(1, childrenSchema.length));
-        const x = 560 * Math.cos(angle);
-        const y = 560 * Math.sin(angle);
-        
         nodes.push({
           id: childId,
           type: 'research',
-          position: { x, y },
+          position: branchPosition(index, childrenSchema.length, stacked),
           data: {
             ...child,
             id: childId,
@@ -766,6 +758,8 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
         });
       });
       
+      // Keep the current map intact until a replacement is actually available.
+      get().resetCanvas(false);
       set({
         nodes,
         edges,
@@ -786,9 +780,15 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
       }
 
       // Pre-populate active dossier for root node
-      get().openDossier(rootId);
-    } catch (e) {
-      console.error('Failed to load precomputed hub:', e);
+      if (window.matchMedia('(min-width: 960px)').matches) void get().openDossier(rootId);
+    } catch {
+      if (pendingHub !== request) return;
+      pendingHub = null;
+      set({
+        isLoadingHub: false,
+        isResearching: false,
+        researchError: 'This map could not be opened. Check your connection and try again.',
+      });
     }
   },
 
@@ -822,7 +822,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
   
   openDossier: async (nodeId: string) => {
     get().selectNode(nodeId);
-    set({ isDossierOpen: true, workstationTab: 'monograph' });
+    set({ isDossierOpen: true, workstationTab: 'monograph', hasNewDossier: false });
     
     // 1. Check if we already have the full monograph cached
     if (get().dossiersByNodeId[nodeId]) {
@@ -846,18 +846,18 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
       const initialDossier: ResearchDossier = {
         nodeId: nodeId,
         title: (nData.title as string) || 'Knowledge Vector',
-        tagline: (nData.wow_fact as string) || (nData.category as string) || 'Knowledge Exploration Vector',
+        tagline: '',
         category: (nData.category as string) || 'General',
         era: (nData.era as string) || (nData.timestamp as string) || 'Overview',
-        abstract: (nData.summary as string) || 'Exploration overview synthesized by the knowledge engine.',
-        coreThesis: (nData.summary as string) || '',
+        abstract: (nData.summary as string) || '',
+        coreThesis: '',
         sources: [],
         gallery: nData.imageUrl ? [{ imageUrl: nData.imageUrl as string, caption: (nData.title as string) || '' }] : [],
         timeline: [],
         mechanisms: [],
         rabbitHoles: ((nData.rabbit_holes as string[]) || []).map(rh => ({
           title: rh,
-          teaser: `Inquire further into this connected knowledge topic under ${nData.category || 'General'}.`,
+          teaser: '',
           affinityCategory: (nData.category as string) || 'General',
         })),
         audioTourScript: '',
@@ -874,18 +874,17 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
         const data = await res.json();
         const fullDossier = data as ResearchDossier;
         set((state) => ({
-          activeDossier: fullDossier,
-          isDossierLoading: false,
+          ...(state.selectedNodeId === nodeId && { activeDossier: fullDossier, isDossierLoading: false }),
           dossiersByNodeId: {
             ...state.dossiersByNodeId,
             [nodeId]: fullDossier,
           }
         }));
-      } else {
+      } else if (get().selectedNodeId === nodeId) {
         set({ isDossierLoading: false });
       }
-    } catch (e) {
-      set({ isDossierLoading: false });
+    } catch {
+      if (get().selectedNodeId === nodeId) set({ isDossierLoading: false });
     }
   },
   
@@ -1144,7 +1143,8 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
   },
 
   saveMindMap: async () => {
-    const { nodes, edges, currentTopic, activeMindMapId, shareSlug } = get();
+    const { nodes, edges, activeMindMapId, shareSlug } = get();
+    const currentTopic = String(nodes[0]?.data.title || get().currentTopic || '');
     if (nodes.length === 0 || !currentTopic) {
       return { error: 'Canvas is empty. Explore a topic first.' };
     }
@@ -1176,7 +1176,8 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
             .select()
             .single();
 
-          if (!error && data) savedId = data.id;
+          if (error || !data) return { error: 'The cloud copy could not be saved.' };
+          savedId = data.id;
         } else {
           const { data, error } = await supabase
             .from('mindmaps')
@@ -1193,7 +1194,8 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
             .select()
             .single();
 
-          if (!error && data) savedId = data.id;
+          if (error || !data) return { error: 'The cloud copy could not be saved.' };
+          savedId = data.id;
         }
       }
 
@@ -1276,7 +1278,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
               currentTopic: session.topic,
               dossiersByNodeId: session.dossiersByNodeId || {},
               contextChain: session.contextChain || [],
-              activeMindMapId: session.id,
+              activeMindMapId: session.id?.startsWith('local-') ? null : session.id,
               shareSlug: session.shareSlug,
               selectedNodeId: session.nodes?.[0]?.id || null,
               isResearching: false,
@@ -1326,7 +1328,8 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
   },
 
   generateShareLink: async () => {
-    const { currentTopic, shareSlug, nodes, edges, activeMindMapId } = get();
+    const { shareSlug, nodes, edges, activeMindMapId } = get();
+    const currentTopic = String(nodes[0]?.data.title || get().currentTopic || '');
     if (!currentTopic) return null;
 
     let slug = shareSlug;
@@ -1423,8 +1426,6 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
         set({ recentSessions: JSON.parse(rawRecent) });
       }
 
-      const params = new URLSearchParams(window.location.search);
-      const urlTopic = params.get('topic');
       return get().restoreSessionFromURL();
     } catch (e) {
       console.error('Error restoring session from localStorage:', e);
@@ -1447,7 +1448,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
           session.nodes.find((n: Node) => (n.data as { isRoot?: boolean })?.isRoot)?.id ||
           session.nodes[0]?.id;
         const restoredDossier = session.dossiersByNodeId?.[rootNodeId] || null;
-
+        get().resetCanvas(false);
         set({
           nodes: session.nodes,
           edges: session.edges || [],
@@ -1455,7 +1456,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
           dossiersByNodeId: session.dossiersByNodeId || {},
           activeDossier: restoredDossier,
           contextChain: session.contextChain || [session.topic],
-          activeMindMapId: session.id,
+          activeMindMapId: session.id?.startsWith('local-') ? null : session.id,
           shareSlug: session.shareSlug,
           selectedNodeId: rootNodeId || null,
           isResearching: false,
@@ -1477,7 +1478,8 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
     }
   },
 
-  resetCanvas: () => {
+  resetCanvas: (navigateHome = true) => {
+    pendingHub = null;
     if (researchAbort) {
       researchAbort.abort();
       researchAbort = null;
@@ -1486,7 +1488,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
     
     if (typeof window !== 'undefined') {
       localStorage.removeItem('tdilearned_active_session');
-      window.history.pushState({}, '', '/');
+      if (navigateHome && window.location.search) window.history.pushState({}, '', '/');
     }
 
     set({
@@ -1495,10 +1497,13 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
       selectedNodeId: null,
       lastResearchedNodeId: null,
       contextChain: [],
-isResearching: false,
-  currentTopic: null,
-  hasNewDossier: false,
-  researchError: null,
+      isResearching: false,
+      isLoadingHub: false,
+      isDossierLoading: false,
+      isChatStreaming: false,
+      currentTopic: null,
+      hasNewDossier: false,
+      researchError: null,
       thoughts: [],
       toolCalls: [],
       sources: [],

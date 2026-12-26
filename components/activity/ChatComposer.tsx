@@ -8,16 +8,12 @@ import { WebSearch } from '@/components/agent/WebSearch';
 import { InlineCitations } from '@/components/agent/InlineCitations';
 import { StreamingText } from '@/components/agent/StreamingText';
 import {
-  ArrowUp,
-  X,
-  Loader2,
-  BookmarkPlus,
-  Check,
-  Minus,
-  Maximize2,
-  Copy,
-  RotateCcw,
-} from 'lucide-react';
+  ArrowUpIcon, ArrowCounterClockwiseIcon as RotateCcw, CheckIcon as Check,
+  CopyIcon as Copy, ChatCircleIcon, PushPinIcon as BookmarkPlus, LightbulbIcon,
+  SpinnerGapIcon as Loader2, XIcon,
+} from '@phosphor-icons/react';
+import { ModelSelector } from '@/components/model/ModelSelector';
+import { copyTextToClipboard } from '@/lib/utils/export';
 
 const NOW = () => Date.now();
 
@@ -28,7 +24,8 @@ function elapsedSeconds(t0: number, t1: number): string {
 export function ChatComposer() {
   const [input, setInput] = useState('');
   const [isExpanded, setIsExpanded] = useState(true);
-  const [isMinimized, setIsMinimized] = useState(false);
+  const [showIdeas, setShowIdeas] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [pinnedMsgIndices, setPinnedMsgIndices] = useState<number[]>([]);
   const [copiedMsgIdx, setCopiedMsgIdx] = useState<number | null>(null);
 
@@ -39,6 +36,7 @@ export function ChatComposer() {
   const retryChat = useMindMapStore(s => s.retryChat);
   const pinChatToCanvas = useMindMapStore(s => s.pinChatToCanvas);
   const nodes = useMindMapStore(s => s.nodes);
+  const hasModels = useMindMapStore(s => s.availableModels.some(m => m.is_available));
   const selectedNodeId = useMindMapStore(s => s.selectedNodeId);
   const activeDossier = useMindMapStore(s => s.activeDossier);
 
@@ -110,15 +108,15 @@ export function ChatComposer() {
     if (!q || isChatStreaming) return;
     setInput('');
     setIsExpanded(true);
-    setIsMinimized(false);
+    setShowIdeas(false);
     sendChat(q);
   };
 
   const handleSelectSuggestedQuestion = (query: string) => {
     if (isChatStreaming) return;
-    setIsExpanded(true);
-    setIsMinimized(false);
-    sendChat(query);
+    setInput(query);
+    setShowIdeas(false);
+    inputRef.current?.focus();
   };
 
   const handlePin = (idx: number, question: string, answer: string, citations?: Array<{ title?: string; url: string }>) => {
@@ -127,77 +125,23 @@ export function ChatComposer() {
     setPinnedMsgIndices(prev => [...prev, idx]);
   };
 
-  const handleCopy = (idx: number, text: string) => {
-    if (typeof window !== 'undefined') {
-      navigator.clipboard.writeText(text);
+  const handleCopy = async (idx: number, text: string) => {
+    if (await copyTextToClipboard(text)) {
       setCopiedMsgIdx(idx);
       setTimeout(() => setCopiedMsgIdx(null), 2000);
     }
   };
 
-  // Minimized dock state in bottom-right corner
-  if (isMinimized) {
-    return (
-      <div className="fixed bottom-16 sm:bottom-6 right-4 sm:right-6 z-20 bg-black text-white border-2 border-black px-3.5 py-2 font-mono text-xs font-bold tracking-wider flex items-center gap-3 shadow-none animate-fade select-none">
-        <div className="flex items-center gap-2">
-          {isChatStreaming ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <span className="w-2 h-2 bg-white" />
-          )}
-          <span>
-            {isChatStreaming ? 'Thinking…' : `Q&A (${chatMessages.length})`}
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5 border-l border-neutral-700 pl-2">
-          <button
-            onClick={() => setIsMinimized(false)}
-            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center hover:bg-white hover:text-black transition-colors"
-            title="Restore Q&A"
-            aria-label="Restore Q&A"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="fixed bottom-16 sm:bottom-6 left-1/2 -translate-x-1/2 w-[720px] max-w-[calc(100vw-24px)] z-20 flex flex-col gap-2 animate-fade">
-
-      {/* Conversation Thread Window */}
-      {chatMessages.length > 0 && isExpanded && (
-        <div className="bg-white border-2 border-black shadow-none max-h-[min(55vh,440px)] flex flex-col overflow-hidden animate-drop">
-
-          {/* Thread Titlebar */}
-          <div className="px-3 py-2 bg-black text-white flex items-center justify-between shrink-0 select-none">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2 h-2 bg-white shrink-0" />
-<span className="font-mono text-[11px] font-bold tracking-wider truncate max-w-[400px]">
-              Q&amp;A: {currentTopic}
-            </span>
+    <div className="relative shrink-0 border-t border-neutral-200 bg-white p-2 sm:p-3">
+      {chatMessages.length > 0 && isExpanded && !showIdeas && (
+        <section aria-label="Conversation" className="absolute inset-x-0 bottom-full z-10 flex max-h-[min(50dvh,460px)] flex-col overflow-hidden border-y border-neutral-200 bg-white">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-neutral-200 pl-4">
+            <h2 className="truncate font-serif text-lg font-semibold">{currentTopic}</h2>
+            <button onClick={() => setIsExpanded(false)} className="icon-button" aria-label="Collapse conversation">
+              <XIcon size={18} />
+            </button>
           </div>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => setIsMinimized(true)}
-                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
-                title="Minimize Q&A"
-                aria-label="Minimize Q&A"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => setIsExpanded(false)}
-                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
-                title="Close Q&A"
-                aria-label="Close Q&A"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
           {/* Messages Scroll Area */}
           <div ref={chatScrollContainerRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-5 custom-scrollbar select-text">
             {chatMessages.map((msg, idx) => {
@@ -211,7 +155,7 @@ export function ChatComposer() {
                 <div key={idx} className="space-y-2.5">
                   {msg.role === 'user' ? (
                     <div className="flex gap-2.5">
-                      <span className="font-mono text-[10px] font-bold text-neutral-600 uppercase tracking-wider shrink-0 pt-1 w-8">
+                      <span className="font-sans text-xs font-bold text-neutral-600 shrink-0 pt-1 w-8">
                         You
                       </span>
                       <p className="font-serif font-semibold text-[15px] text-black leading-snug pt-0.5">
@@ -221,7 +165,7 @@ export function ChatComposer() {
                   ) : (
                     <div className="space-y-2">
                       <div className="flex gap-2.5">
-                        <span className="font-mono text-[10px] font-bold text-neutral-600 uppercase tracking-wider shrink-0 pt-1 w-8">
+                        <span className="font-sans text-xs font-bold text-neutral-600 shrink-0 pt-1 w-8">
                           Agent
                         </span>
                         <div className="space-y-2 flex-1 min-w-0">
@@ -250,10 +194,10 @@ export function ChatComposer() {
                                 <MarkdownContent content={msg.content} sources={msg.sources} />
                               </StreamingText>
                             </div>
-                          ) : (
-                            <div className="flex items-center gap-2 font-mono text-xs text-neutral-600 py-1">
+                          ) : isStreamingThis && (
+                            <div className="flex items-center gap-2 font-sans text-xs text-neutral-600 py-1">
                               <Loader2 className="w-3.5 h-3.5 animate-spin text-black" />
-                              <span className="font-bold tracking-wider animate-pulse text-black">Thinking…</span>
+                              <span className="font-bold animate-pulse text-black">Thinking…</span>
                             </div>
                           )}
 
@@ -265,12 +209,12 @@ export function ChatComposer() {
                           {/* Stream error + chat-only retry */}
                           {msg.streamError && !isStreamingThis && (
                             <div className="flex items-center gap-2 pt-1.5">
-                              <span className="font-mono text-[10px] font-bold uppercase tracking-wider bg-black text-white px-2 py-1 leading-snug">
+                              <span className="font-sans text-xs font-bold bg-black text-white px-2 py-1 leading-snug">
                                 {msg.streamError}
                               </span>
                               <button
                                 onClick={() => retryChat(prevUserMsg)}
-                                className="inline-flex items-center gap-1 px-2 py-1 border border-black font-mono text-[10px] font-bold uppercase tracking-wider text-black hover:bg-black hover:text-white transition-colors"
+                                className="inline-flex items-center gap-1 px-2 py-1 border border-black font-sans text-xs font-bold text-black hover:bg-black hover:text-white transition-colors"
                               >
                                 <RotateCcw className="w-3 h-3" />
                                 Retry
@@ -297,7 +241,7 @@ export function ChatComposer() {
                                 <button
                                   onClick={() => handlePin(idx, prevUserMsg, msg.content, msg.sources?.map(s => ({ title: s.title, url: s.url })))}
                                   disabled={isPinned}
-                                  className={`p-1.5 transition-colors flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-wider ${
+                                  className={`p-1.5 transition-colors flex items-center gap-1 font-sans text-xs font-bold ${
                                     isPinned
                                       ? 'text-neutral-600 cursor-default'
                                       : 'text-neutral-600 hover:text-black hover:bg-neutral-100'
@@ -310,7 +254,7 @@ export function ChatComposer() {
                               </div>
 
                               {(msg.modelLabel || msg.model) && (
-                                <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-neutral-600 select-none pr-1">
+                                <div className="flex items-center gap-1.5 font-sans text-xs text-neutral-600 select-none pr-1">
                                   <span className="text-neutral-600">VIA</span>
                                   <span className="font-semibold text-neutral-600">{msg.modelLabel || msg.model}</span>
                                 </div>
@@ -321,7 +265,7 @@ export function ChatComposer() {
                           {/* Follow-up chips */}
                           {msg.suggestedFollowUps && msg.suggestedFollowUps.length > 0 && !isStreamingThis && (
                             <div className="pt-1.5 space-y-1.5">
-                              <span className="font-mono text-[10px] uppercase tracking-widest text-neutral-600 font-bold">
+                              <span className="font-sans text-xs tracking-widest text-neutral-600 font-bold">
                                 RELATED QUESTIONS
                               </span>
                               <div className="flex flex-wrap gap-1.5">
@@ -346,21 +290,16 @@ export function ChatComposer() {
             })}
           </div>
 
-        </div>
+        </section>
       )}
 
-      {/* Suggested Inquiries Row */}
-      {chatMessages.length === 0 && suggestedQuestions.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-          <span className="font-mono text-[10px] uppercase tracking-widest text-neutral-600 shrink-0">
-            Ask:
-          </span>
-          {suggestedQuestions.map((q, i) => (
+      {showIdeas && (
+        <div className="absolute inset-x-0 bottom-full z-10 mx-auto max-h-[45dvh] max-w-3xl divide-y divide-neutral-200 overflow-auto border border-neutral-200 bg-white">
+          {suggestedQuestions.map(q => (
             <button
-              key={i}
+              key={q.query}
               onClick={() => handleSelectSuggestedQuestion(q.query)}
-              className="bg-white hover:bg-black hover:text-white text-black border-2 border-black px-3 py-1.5 font-body text-xs whitespace-nowrap transition-colors duration-100 shrink-0"
-              title={q.query}
+              className="block min-h-11 w-full px-4 py-3 text-left text-sm hover:bg-neutral-100"
             >
               {q.label}
             </button>
@@ -368,31 +307,53 @@ export function ChatComposer() {
         </div>
       )}
 
-      {/* Input Bar */}
       <form
         onSubmit={handleSubmit}
-        className="bg-white border-2 border-black flex items-center select-none"
+        onKeyDown={event => {
+          if (event.key === 'Escape') {
+            event.stopPropagation();
+            setShowIdeas(false);
+            setIsExpanded(false);
+          }
+        }}
+        className="mx-auto flex max-w-3xl items-center gap-1 bg-neutral-100 p-1.5 focus-within:outline focus-within:outline-2"
       >
+        {!!chatMessages.length && !isExpanded && (
+          <button type="button" className="icon-button" onClick={() => { setShowIdeas(false); setIsExpanded(true); }} aria-label="Show conversation">
+            <ChatCircleIcon size={20} />
+          </button>
+        )}
+        {!!suggestedQuestions.length && (
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => setShowIdeas(!showIdeas)}
+            aria-expanded={showIdeas}
+            aria-label="Suggested questions"
+            title="Suggested questions"
+          >
+            <LightbulbIcon size={20} />
+          </button>
+        )}
         <input
+          ref={inputRef}
           type="text"
           value={input}
-          onChange={e => setInput(e.target.value)}
-          placeholder={`Ask anything about "${currentTopic}"…`}
+          onChange={event => setInput(event.target.value)}
+          onFocus={() => setShowIdeas(false)}
+          placeholder="Ask a follow-up"
+          maxLength={2000}
           aria-label="Ask a follow-up question"
-          className="flex-1 bg-transparent outline-none font-body text-sm text-black placeholder:text-neutral-400 px-4 py-3"
+          className="min-w-0 flex-1 bg-transparent px-2 py-2 text-base outline-none placeholder:text-neutral-600"
         />
-
+        {hasModels && <div className="mr-2 hidden max-w-[30%] lg:block"><ModelSelector /></div>}
         <button
           type="submit"
           disabled={!input.trim() || isChatStreaming}
-          className="m-1.5 w-11 h-11 flex items-center justify-center bg-black hover:bg-white text-white hover:text-black border border-black disabled:opacity-30 disabled:hover:bg-black disabled:hover:text-white transition-colors duration-100 shrink-0"
+          className="primary-button !px-3"
           aria-label="Ask"
         >
-          {isChatStreaming ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <ArrowUp className="w-4 h-4" />
-          )}
+          {isChatStreaming ? <Loader2 className="size-5 animate-spin" /> : <ArrowUpIcon size={20} />}
         </button>
       </form>
     </div>

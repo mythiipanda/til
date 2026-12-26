@@ -1,6 +1,6 @@
 'use client';
 
-import { supabase } from '@/lib/supabase/client';
+import { isCloudConfigured, supabase } from '@/lib/supabase/client';
 
 /**
  * Launch metrics: tiny, anonymous, INSERT-only event stream.
@@ -74,7 +74,7 @@ export function trackLaunchEvent(
     metadata?: Record<string, unknown>;
   } = {}
 ): void {
-  if (typeof window === 'undefined') return;
+  if (!isCloudConfigured || typeof window === 'undefined') return;
   try {
     if (opts.onceKey) {
       const key = `tdilearned-le:${opts.onceKey}`;
