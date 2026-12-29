@@ -103,6 +103,7 @@ export interface PrecomputedHub {
   category: string;
   root: NodeSchema;
   children: NodeSchema[];
+  dossier?: ResearchDossier | null;
 }
 
 export interface PlanStep {

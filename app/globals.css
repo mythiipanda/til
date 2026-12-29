@@ -30,9 +30,9 @@
   --card:              #FFFFFF;
   --card-foreground:   #000000;
 
-  --font-playfair:     'Playfair Display', Georgia, serif;
-  --font-source-serif: 'Source Serif 4', Georgia, serif;
-  --font-ui:           'DM Sans', Arial, sans-serif;
+  --font-playfair:     'Playfair Display Variable', Georgia, serif;
+  --font-source-serif: 'Source Serif 4 Variable', Georgia, serif;
+  --font-ui:           'DM Sans Variable', Arial, sans-serif;
 
   /* Motion language (ui-refresh): strong custom easings, snappy durations.
      Enter = ease-out (fast start, responsive). Move/morph = ease-in-out.

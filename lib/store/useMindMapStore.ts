@@ -711,13 +711,14 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
     try {
       const res = await api.precomputedHub(hubId);
       if (!res.ok) throw new Error('Map unavailable');
-      const data = (await res.json()) as PrecomputedHub & { dossier?: ResearchDossier };
+      const data = (await res.json()) as PrecomputedHub;
       if (!data?.root?.title || !Array.isArray(data.children)) throw new Error('Invalid map');
       if (pendingHub !== request) return;
       const rootNodeSchema = data.root;
       const childrenSchema = data.children || [];
       const rootId = String(rootNodeSchema.id || `hub-root-${data.id}`);
       
+      const dossier = data.dossier?.abstract ? data.dossier : null;
       const stacked = window.matchMedia('(max-width: 767px)').matches;
       const rootNode: Node = {
         id: rootId,
@@ -770,7 +771,8 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
         contextChain: [rootNodeSchema.category || 'General', rootNodeSchema.title],
         isResearching: false,
         hasNewDossier: false,
-        activeDossier: data.dossier && data.dossier.abstract ? data.dossier : get().activeDossier,
+        activeDossier: dossier,
+        dossiersByNodeId: dossier ? { [rootId]: dossier } : {},
       });
 
       persistActiveSession(get());

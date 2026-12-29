@@ -115,6 +115,7 @@ class PrecomputedHubSchema(BaseModel):
     category: str
     root: NodeSchema
     children: list[NodeSchema] = []
+    dossier: ResearchDossierSchema | None = None
 
 
 class PrecomputedHubSummarySchema(BaseModel):

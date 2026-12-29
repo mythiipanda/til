@@ -13,6 +13,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.history.replaceState({}, '', '/');
+  localStorage.clear();
 });
 
 function Search({ onOpen }: { onOpen: (topic: string, category?: string, id?: string) => void }) {
@@ -55,6 +56,24 @@ describe('Discovery', () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     expect(new URL(fetch.mock.calls[1][0]).searchParams.get('topic')).toBe('The Great Emu War');
     await waitFor(() => expect(useMindMapStore.getState().isResearching).toBe(false));
+  });
+
+  it('retains the story and citations when a saved map is reopened on mobile', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width') }));
+    const dossier = { nodeId: 'root', abstract: 'Full story', sources: [{ url: 'https://example.org' }] };
+    vi.spyOn(api, 'precomputedHub').mockResolvedValue(Response.json({
+      ...hub,
+      root: { id: 'root', title: hub.topic },
+      children: [],
+      dossier,
+    }));
+    const fetchStory = vi.spyOn(api, 'dossier').mockResolvedValue(new Response(null, { status: 404 }));
+    await initialState.loadPrecomputedHub(hub.id);
+    useMindMapStore.setState(initialState, true);
+    expect(initialState.restoreSessionFromURL()).toBe(true);
+    await initialState.openDossier('root');
+    expect(useMindMapStore.getState().activeDossier).toEqual(dossier);
+    expect(fetchStory).not.toHaveBeenCalled();
   });
 
   it('keeps an open map when the next map cannot be loaded', async () => {

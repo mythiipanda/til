@@ -123,6 +123,8 @@ def test_list_precomputed_cached_fallback(monkeypatch):
 
 
 def test_get_precomputed_supabase(monkeypatch):
+    source = {"id": "1", "title": "Reference", "url": "https://example.org", "snippet": "Excerpt"}
+
     async def fake_fetch(hub_id):
         return {
             "id": hub_id,
@@ -130,7 +132,7 @@ def test_get_precomputed_supabase(monkeypatch):
             "category": "C",
             "root": {"id": "r", "title": "R", "summary": "S"},
             "children": [],
-            "dossier": {},
+            "dossier": {"nodeId": "r", "abstract": "Full story", "sources": [source]},
         }
 
     monkeypatch.setattr("app.api.endpoints.is_supabase_configured", lambda: True)
@@ -139,6 +141,8 @@ def test_get_precomputed_supabase(monkeypatch):
         r = c.get("/api/v1/graph/precomputed/h1")
     assert r.status_code == 200
     assert r.json()["root"]["title"] == "R"
+    assert r.json()["dossier"]["abstract"] == "Full story"
+    assert r.json()["dossier"]["sources"][0]["url"] == source["url"]
 
 
 def test_get_precomputed_not_found(monkeypatch):

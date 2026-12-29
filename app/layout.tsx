@@ -1,33 +1,16 @@
 import type { Metadata, Viewport } from 'next';
 import Script from 'next/script';
-import { Playfair_Display, Source_Serif_4, DM_Sans } from 'next/font/google';
+import '@fontsource-variable/playfair-display';
+import '@fontsource-variable/playfair-display/wght-italic.css';
+import '@fontsource-variable/source-serif-4';
+import '@fontsource-variable/dm-sans';
 import '@xyflow/react/dist/style.css';
 import './globals.css';
 
-const playfair = Playfair_Display({
-  subsets: ['latin'],
-  style: ['normal', 'italic'],
-  variable: '--font-playfair',
-  display: 'swap',
-});
-
-const sourceSerif = Source_Serif_4({
-  subsets: ['latin'],
-  weight: ['300', '400', '500', '600', '700'],
-  variable: '--font-source-serif',
-  display: 'swap',
-});
-
-const dmSans = DM_Sans({
-  subsets: ['latin'],
-  variable: '--font-ui',
-  display: 'swap',
-});
-
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://til-seven.vercel.app'),
-   title: 'TDILEARNED — Today I Learned',
-  description: 'Type any topic and get a visual mindmap: sourced stories, key facts, and follow-up threads. Live web research on anything you want to learn.',
+  title: 'TDILEARNED — Interactive research maps',
+  description: 'Turn a question into a mind map. Read the sources behind each story, explore related topics and pin answers to the map.',
   keywords: ['Today I Learned', 'TDILEARNED', 'Learning', 'Knowledge', 'Science', 'History', 'Curiosity'],
 };
 
@@ -48,7 +31,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className={`bg-background text-foreground antialiased selection:bg-foreground selection:text-background ${playfair.variable} ${sourceSerif.variable} ${dmSans.variable}`}>
+      <body className="bg-background text-foreground antialiased selection:bg-foreground selection:text-background">
         {children}
         {CF_ANALYTICS_TOKEN ? (
           <Script

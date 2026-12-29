@@ -134,7 +134,7 @@ export default function LandingState({ onBrowse, onSurprise, ...search }: Landin
                   className="object-contain mix-blend-multiply"
                 />
               </span>
-              <span className="flex w-full items-start justify-between gap-2">
+              <span className="flex w-full flex-1 items-start justify-between gap-2">
                 <span className="plate-title">{plate.label || plate.topic}</span>
                 <ArrowUpRightIcon className="mt-1 shrink-0" size={19} />
               </span>
